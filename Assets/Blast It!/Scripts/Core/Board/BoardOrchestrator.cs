@@ -220,63 +220,134 @@ public class BoardOrchestrator : MonoBehaviour
             (cell.HasItem || cell.HasGoalItem);
     }
 
+    
+    
     public IEnumerator ExecuteHammer(int x, int y)
     {
         if (!CanHammerTarget(x, y))
             yield break;
 
-        // Lock the board immediately.
+        // Lock the board throughout the hammer sequence.
         IsAnimating = true;
-
         ClearSelectionForBoardChange();
 
         Cell targetCell = BoardManager.Instance.GetCell(x, y);
 
-        if (targetCell.HasGoalItem)
+        Item targetItem = targetCell.CurrentItem;
+        GoalItem targetGoal = targetCell.CurrentGoalItem;
+
+        Transform targetTransform = targetItem != null
+            ? targetItem.transform
+            : targetGoal.transform;
+
+        GameObject targetObject = targetTransform.gameObject;
+
+        LeanTween.cancel(targetObject);
+
+        Vector3 originalScale = targetTransform.localScale;
+
+        Vector3 impactWorldPosition =
+            BoardManager.Instance.GridToWorldPosition(x, y);
+
+        impactWorldPosition.y = 0.5f;
+
+        const int totalHits = 3;
+        const float shrinkDuration = 0.12f;
+
+        int completedHits = 0;
+
+        // Called by HammerScreenFX at each visual impact.
+        void HandleImpact(int hitNumber)
         {
-            // Collect through the existing Goal system.
-            GoalItem goal = targetCell.ExtractGoalItem();
+            if (hitNumber != completedHits + 1 ||
+                hitNumber > totalHits)
+                return;
 
-            LeanTween.cancel(goal.gameObject);
-            goal.Collect();
-        }
-        else if (targetCell.HasItem)
-        {
-            Item item = targetCell.ExtractItem();
+            completedHits = hitNumber;
 
-            LeanTween.cancel(item.gameObject);
+            // Spawn the impact particle effect.
+            if (VFXManager.Instance != null)
+            {
+                VFXManager.Instance.Play(
+                    VFXType.HammerHit,
+                    impactWorldPosition
+                );
+            }
 
-            // Small destruction animation.
+            // Scale: 100% -> 67% -> 33% -> 0%.
+            float scaleMultiplier =
+                (totalHits - hitNumber) / (float)totalHits;
+
+            LeanTween.cancel(targetObject);
+
             LeanTween.scale(
-            item.gameObject,
-            Vector3.zero,
-            0.15f
-                            ).setEaseInBack();
-
-            yield return new WaitForSeconds(0.15f);
-
-            item.transform.localScale = Vector3.one;
-            ItemPool.Instance.ReturnItem(item);
+                targetObject,
+                originalScale * scaleMultiplier,
+                shrinkDuration
+            ).setEaseInBack();
         }
 
-        // Fill the empty cell.
+        // Animate the 2D hammer and receive its impacts.
+        if (HammerScreenFX.Instance != null)
+        {
+            yield return StartCoroutine(
+                HammerScreenFX.Instance.PlayRoutine(
+                    impactWorldPosition,
+                    HandleImpact
+                )
+            );
+        }
+        else
+        {
+            Debug.LogWarning(
+                "[Hammer] HammerScreenFX missing. Using fallback."
+            );
+        }
+
+        // Fallback if the screen effect was unavailable
+        // or could not complete all three impacts.
+        for (int hit = completedHits + 1; hit <= totalHits; hit++)
+        {
+            HandleImpact(hit);
+            yield return new WaitForSeconds(0.2f);
+        }
+
+        // Remove the target only after all three impacts.
+        if (targetItem != null)
+        {
+            targetCell.ExtractItem();
+
+            targetTransform.localScale = originalScale;
+            ItemPool.Instance.ReturnItem(targetItem);
+        }
+        else if (targetGoal != null)
+        {
+            targetCell.ExtractGoalItem();
+
+            targetTransform.localScale = originalScale;
+            targetGoal.Collect();
+        }
+
+        // Gravity starts after the hammer sequence ends.
         yield return StartCoroutine(
             BoardGravity.Instance.ApplyGravityRoutine()
         );
 
-        // Resolve matches, cascades and deadlocks.
-        List<Cell> matches = MatchDetector.Instance.FindAllMatches();
+        // Resolve cascades and deadlocks.
+        List<Cell> matches =
+            MatchDetector.Instance.FindAllMatches();
 
         yield return StartCoroutine(
             ProcessBoardRoutine(matches)
         );
 
-        // Unlock after all board operations finish.
         IsAnimating = false;
 
         if (GameManager.Instance != null)
             GameManager.Instance.EvaluateGameEnd();
     }
+
+
 #endregion
     //Bomb ile alakalı
 
@@ -301,6 +372,33 @@ public class BoardOrchestrator : MonoBehaviour
         // Lock the board during the entire operation.
         IsAnimating = true;
         ClearSelectionForBoardChange();
+
+            // Get the selected cell's world position.
+        Vector3 bombTargetWorldPosition =
+            BoardManager.Instance.GridToWorldPosition(
+                centerX,
+                centerY
+            );
+
+        bombTargetWorldPosition.y = 0.5f;
+
+        // Play the flying and shrinking Bomb2D animation
+        // before destroying any board items.
+        if (BombScreenFX.Instance != null)
+        {
+            yield return StartCoroutine(
+                BombScreenFX.Instance.PlayRoutine(
+                    bombTargetWorldPosition
+                )
+            );
+        }
+        else
+        {
+            Debug.LogWarning(
+                "[Bomb] BombScreenFX missing. " +
+                "Executing explosion without screen animation."
+            );
+        }
 
         List<Item> itemsToDestroy = new List<Item>(9);
         List<GoalItem> goalsToCollect = new List<GoalItem>(9);
@@ -328,6 +426,27 @@ public class BoardOrchestrator : MonoBehaviour
                     goalsToCollect.Add(cell.ExtractGoalItem());
                 }
             }
+        }
+
+         // Play bomb explosion and smoke at the target position.
+        if (VFXManager.Instance != null)
+        {
+            Vector3 explosionPosition =
+                BoardManager.Instance.GridToWorldPosition(
+                    centerX, centerY
+                );
+
+            explosionPosition.y = 0.5f;
+
+            VFXManager.Instance.Play(
+                VFXType.BombPoof,
+                explosionPosition
+            );
+
+            VFXManager.Instance.Play(
+                VFXType.BombSmoke,
+                explosionPosition
+            );
         }
 
         // Animate all affected objects simultaneously.
@@ -456,74 +575,127 @@ public class BoardOrchestrator : MonoBehaviour
         }
     }
 
+    
     private IEnumerator DestroyMatchesRoutine(List<Cell> matches)
     {
+        // 1. Matched items: lift and scale up.
         foreach (Cell cell in matches)
         {
-            if (cell.HasItem)
-            {
-                Item item = cell.CurrentItem;
-                LeanTween.cancel(item.gameObject);
-                
-                Vector3 upPos = item.transform.position;
-                upPos.y += 0.5f;
+            if (!cell.HasItem)
+                continue;
 
-                LeanTween.move(item.gameObject, upPos, 0.15f).setEaseOutQuad();
-                LeanTween.scale(item.gameObject, Vector3.one * 1.15f, 0.15f).setEaseOutQuad();
-            }
+            Item item = cell.CurrentItem;
+
+            LeanTween.cancel(item.gameObject);
+
+            Vector3 upPos = item.transform.position;
+            upPos.y += 0.5f;
+
+            LeanTween.move(
+                item.gameObject,
+                upPos,
+                0.15f
+            ).setEaseOutQuad();
+
+            LeanTween.scale(
+                item.gameObject,
+                Vector3.one * 1.15f,
+                0.15f
+            ).setEaseOutQuad();
         }
 
         yield return new WaitForSeconds(0.15f);
 
+        // 2. Play match VFX and shrink matched items.
         foreach (Cell cell in matches)
         {
-            if (cell.HasItem)
+            if (!cell.HasItem)
+                continue;
+
+            Item item = cell.CurrentItem;
+
+            // Play a particle burst at the matched cell.
+            if (VFXManager.Instance != null)
             {
-                Item item = cell.CurrentItem;
-                LeanTween.scale(item.gameObject, Vector3.zero, 0.2f).setEaseInBack();
+                Vector3 effectPosition =
+                    BoardManager.Instance.GridToWorldPosition(
+                        cell.X,
+                        cell.Y
+                    );
+
+                effectPosition.y = 0.5f;
+
+                VFXManager.Instance.Play(
+                    VFXType.NormalMatchBurst,
+                    effectPosition
+                );
             }
+
+            LeanTween.scale(
+                item.gameObject,
+                Vector3.zero,
+                0.2f
+            ).setEaseInBack();
         }
 
         yield return new WaitForSeconds(0.2f);
 
-        // =========================================================
-        // YENİ: KOMŞU (ADJACENT) RADARI
-        // =========================================================
+        // 3. Collect adjacent GoalItems.
         HashSet<GoalItem> collectedGoals = new HashSet<GoalItem>();
+
+        Vector2Int[] directions =
+        {
+            Vector2Int.up,
+            Vector2Int.down,
+            Vector2Int.left,
+            Vector2Int.right
+        };
 
         foreach (Cell cell in matches)
         {
-            Vector2Int[] neighbors = { Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right };
-            foreach (var dir in neighbors)
+            foreach (Vector2Int direction in directions)
             {
-                Cell neighborCell = BoardManager.Instance.GetCell(cell.X + dir.x, cell.Y + dir.y);
-                
-                // Eğer komşuda bir Hedef (Kupa/Saat) varsa onu listeye ekle
+                Cell neighborCell =
+                    BoardManager.Instance.GetCell(
+                        cell.X + direction.x,
+                        cell.Y + direction.y
+                    );
+
                 if (neighborCell != null && neighborCell.HasGoalItem)
                 {
-                    // HashSet kullandığımız için, 2 farklı patlayan taş aynı Kupaya değiyorsa bile sadece 1 kez listeye eklenir
-                    collectedGoals.Add(neighborCell.CurrentGoalItem); 
+                    collectedGoals.Add(
+                        neighborCell.CurrentGoalItem
+                    );
                 }
             }
         }
 
-        // Toplanan hedefleri tahtadan sök ve Collect() çağır
+        // Remove collected goals from the board.
         foreach (GoalItem goal in collectedGoals)
         {
-            Cell cell = BoardManager.Instance.GetCell(goal.X, goal.Y);
-            if (cell != null) cell.ExtractGoalItem(); // Tahtadan bağını kopar
-            goal.Collect(); // Skoru düşür ve yok ol
-        }
-        // =========================================================
+            Cell cell = BoardManager.Instance.GetCell(
+                goal.X,
+                goal.Y
+            );
 
+            if (cell != null)
+                cell.ExtractGoalItem();
+
+            goal.Collect();
+        }
+
+        // 4. Return matched items to the Item Pool.
         foreach (Cell cell in matches)
         {
             Item itemToDestroy = cell.ExtractItem();
-            if (itemToDestroy != null)
-            {
-                itemToDestroy.transform.localScale = Vector3.one;
-                ItemPool.Instance.ReturnItem(itemToDestroy);
-            }
+
+            if (itemToDestroy == null)
+                continue;
+
+            itemToDestroy.transform.localScale = Vector3.one;
+
+            ItemPool.Instance.ReturnItem(itemToDestroy);
         }
     }
+
 }
