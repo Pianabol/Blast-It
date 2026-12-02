@@ -575,9 +575,50 @@ public class BoardOrchestrator : MonoBehaviour
         }
     }
 
-    
+
+    private List<MatchPatternResult> PrepareMatchResolution(
+        List<Cell> matches)
+    {
+        // Detect special shapes before modifying any board data.
+        List<MatchPatternResult> patterns =
+            MatchPatternAnalyzer.Analyze(matches);
+
+        if (patterns.Count == 0)
+            return patterns;
+
+        // A swap match may contain only part of a T/L shape.
+        // Complete the matched cell collection without duplicates.
+        HashSet<Cell> uniqueCells = new HashSet<Cell>(matches);
+
+        foreach (MatchPatternResult pattern in patterns)
+        {
+            foreach (Cell cell in pattern.Cells)
+            {
+                if (cell != null && uniqueCells.Add(cell))
+                {
+                    matches.Add(cell);
+                }
+            }
+
+    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            Debug.Log(
+                $"[MatchPattern] Shape: {pattern.Shape} | " +
+                $"Pivot: ({pattern.Pivot.X}, {pattern.Pivot.Y}) | " +
+                $"Type: {pattern.ItemType} | " +
+                $"Cells: {pattern.Cells.Count}"
+            );
+    #endif
+        }
+
+        return patterns;
+    }
+
     private IEnumerator DestroyMatchesRoutine(List<Cell> matches)
     {
+        // Centralized match pattern analysis.
+        // Expands T/L matches before destruction.
+        PrepareMatchResolution(matches);
+
         // 1. Matched items: lift and scale up.
         foreach (Cell cell in matches)
         {
