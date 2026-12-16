@@ -47,13 +47,16 @@ public class BombScreenFX : MonoBehaviour
             bombRoot.gameObject.SetActive(false);
     }
 
-    public IEnumerator PlayRoutine(Vector3 targetWorldPosition)
+    
+    public IEnumerator PlayRoutine(
+        Vector3 targetWorldPosition,
+        bool spawnFromTop = false)
     {
         if (bombRoot == null ||
             bomb2D == null ||
-            sourceIcon == null ||
             fxLayer == null ||
-            Camera.main == null)
+            Camera.main == null ||
+            (!spawnFromTop && sourceIcon == null))
         {
             Debug.LogError(
                 "[BombScreenFX] Missing references or camera!"
@@ -62,11 +65,7 @@ public class BombScreenFX : MonoBehaviour
             yield break;
         }
 
-        Canvas fxCanvas =
-            GetComponentInParent<Canvas>();
-
-        Canvas sourceCanvas =
-            sourceIcon.GetComponentInParent<Canvas>();
+        Canvas fxCanvas = GetComponentInParent<Canvas>();
 
         Camera fxCamera =
             fxCanvas != null &&
@@ -74,21 +73,41 @@ public class BombScreenFX : MonoBehaviour
                 ? fxCanvas.worldCamera
                 : null;
 
-        Camera sourceCamera =
-            sourceCanvas != null &&
-            sourceCanvas.renderMode != RenderMode.ScreenSpaceOverlay
-                ? sourceCanvas.worldCamera
-                : null;
+        Vector2 sourceScreenPosition;
 
-        // Convert the PowerUp icon position to screen space.
-        Vector3 sourceWorldPosition =
-            sourceIcon.TransformPoint(sourceIcon.rect.center);
+        if (spawnFromTop)
+        {
+            // Square Blast:
+            // Start just outside the top-center screen edge.
+            const float extraPixels = 60f;
 
-        Vector2 sourceScreenPosition =
-            RectTransformUtility.WorldToScreenPoint(
-                sourceCamera,
-                sourceWorldPosition
+            sourceScreenPosition = new Vector2(
+                Screen.width * 0.5f,
+                Screen.height + extraPixels
             );
+        }
+        else
+        {
+            // Normal Bomb PowerUp:
+            // Start from the existing PowerUp button.
+            Canvas sourceCanvas =
+                sourceIcon.GetComponentInParent<Canvas>();
+
+            Camera sourceCamera =
+                sourceCanvas != null &&
+                sourceCanvas.renderMode != RenderMode.ScreenSpaceOverlay
+                    ? sourceCanvas.worldCamera
+                    : null;
+
+            Vector3 sourceWorldPosition =
+                sourceIcon.TransformPoint(sourceIcon.rect.center);
+
+            sourceScreenPosition =
+                RectTransformUtility.WorldToScreenPoint(
+                    sourceCamera,
+                    sourceWorldPosition
+                );
+        }
 
         // Convert the selected board cell to screen space.
         Vector3 targetScreenPosition =
@@ -116,14 +135,13 @@ public class BombScreenFX : MonoBehaviour
         if (!sourceValid || !targetValid)
             yield break;
 
-        // Position above the selected cell before dropping.
         Vector2 dropPosition =
             targetPosition + dropStartOffset;
 
         Vector2 impactPosition =
             targetPosition + impactOffset;
 
-        // Reset the visual before every use.
+        // Reset animation state.
         bombRoot.anchoredPosition = startPosition;
         bombRoot.localRotation = Quaternion.identity;
         bombRoot.localScale = Vector3.one;
@@ -137,7 +155,7 @@ public class BombScreenFX : MonoBehaviour
 
         bombRoot.SetAsLastSibling();
 
-        // 1. Fly from the PowerUp panel to above the target.
+        // 1. Fly toward the target.
         yield return Animate(
             flightDuration,
             t =>
@@ -153,7 +171,7 @@ public class BombScreenFX : MonoBehaviour
             }
         );
 
-        // 2. Drop toward the target while shrinking rapidly.
+        // 2. Drop and shrink.
         yield return Animate(
             dropDuration,
             t =>
@@ -177,11 +195,10 @@ public class BombScreenFX : MonoBehaviour
             }
         );
 
-        // 3. Hide the bomb at its smallest scale.
-        // Gameplay explosion will be triggered immediately
-        // after this routine finishes.
+        // 3. Hide the visual before gameplay explosion.
         bombRoot.gameObject.SetActive(false);
     }
+
 
     private IEnumerator Animate(
         float duration,

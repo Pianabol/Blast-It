@@ -21,16 +21,38 @@ public class BoardOrchestrator : MonoBehaviour
         else Destroy(gameObject);
     }
 
+    
     public void OnCellClicked(int x, int y)
     {
-        // YENİ EKLENEN KİLİT: Eğer oyun bitmişse veya başlamadıysa tıklamaları tamamen engelle
-        if (GameManager.Instance != null && !GameManager.Instance.CanPlay()) return;
+        if (GameManager.Instance != null &&
+            !GameManager.Instance.CanPlay())
+            return;
 
-        if (IsAnimating) return;
+        if (IsAnimating)
+            return;
 
-        Cell clickedCell = BoardManager.Instance.GetCell(x, y);
-        if (clickedCell == null || !clickedCell.HasItem) return;
+        Cell clickedCell =
+            BoardManager.Instance.GetCell(x, y);
 
+        if (clickedCell == null || !clickedCell.HasItem)
+            return;
+
+        // SQUARE BLAST
+        // Prioritize square activation over normal selection.
+        if (SquarePatternDetector.IsPartOfSquare(clickedCell))
+        {
+            if (GameManager.Instance != null &&
+                GameManager.Instance.CurrentMoves > 0)
+            {
+                StartCoroutine(
+                    ExecuteSquareBlastRoutine(x, y)
+                );
+            }
+
+            return;
+        }
+
+        // NORMAL ITEM SELECTION / SWAP
         if (firstSelectedCell == null)
         {
             firstSelectedCell = clickedCell;
@@ -48,18 +70,23 @@ public class BoardOrchestrator : MonoBehaviour
             int dx = Mathf.Abs(firstSelectedCell.X - x);
             int dy = Mathf.Abs(firstSelectedCell.Y - y);
 
-            if ((dx == 1 && dy == 0) || (dx == 0 && dy == 1))
+            if ((dx == 1 && dy == 0) ||
+                (dx == 0 && dy == 1))
             {
-                StartCoroutine(SwapRoutine(firstSelectedCell, clickedCell));
+                StartCoroutine(
+                    SwapRoutine(firstSelectedCell, clickedCell)
+                );
             }
             else
             {
                 DeselectVisuals(firstSelectedCell);
+
                 firstSelectedCell = clickedCell;
                 SelectVisuals(firstSelectedCell);
             }
         }
     }
+
 
     private void SelectVisuals(Cell cell)
     {
@@ -350,7 +377,7 @@ public class BoardOrchestrator : MonoBehaviour
 
 #endregion
     //Bomb ile alakalı
-
+/*
 #region Bomb PowerUp
     public bool CanBombTarget(int x, int y)
     {
@@ -362,6 +389,101 @@ public class BoardOrchestrator : MonoBehaviour
         return cell != null &&
             cell.IsPlayable &&
             (cell.HasItem || cell.HasGoalItem);
+    }
+
+
+    private IEnumerator Explode3x3AreaRoutine(int centerX, int centerY)
+    {
+        BoardManager board = BoardManager.Instance;
+
+        List<Item> itemsToDestroy = new List<Item>(9);
+        List<GoalItem> goalsToCollect = new List<GoalItem>(9);
+
+        // Find all affected cells.
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                Cell cell = board.GetCell(
+                    centerX + dx,
+                    centerY + dy
+                );
+
+                if (cell == null || !cell.IsPlayable)
+                    continue;
+
+                if (cell.HasItem)
+                {
+                    itemsToDestroy.Add(cell.ExtractItem());
+                }
+                else if (cell.HasGoalItem)
+                {
+                    goalsToCollect.Add(cell.ExtractGoalItem());
+                }
+            }
+        }
+
+        // Play explosion VFX.
+        if (VFXManager.Instance != null)
+        {
+            Vector3 position = board.GridToWorldPosition(
+                centerX,
+                centerY
+            );
+
+            position.y = 0.5f;
+
+            VFXManager.Instance.Play(
+                VFXType.BombPoof,
+                position
+            );
+
+            VFXManager.Instance.Play(
+                VFXType.BombSmoke,
+                position
+            );
+        }
+
+        const float destroyDuration = 0.2f;
+
+        // Animate normal items.
+        foreach (Item item in itemsToDestroy)
+        {
+            LeanTween.cancel(item.gameObject);
+
+            LeanTween.scale(
+                item.gameObject,
+                Vector3.zero,
+                destroyDuration
+            ).setEaseInBack();
+        }
+
+        // Animate goal items.
+        foreach (GoalItem goal in goalsToCollect)
+        {
+            LeanTween.cancel(goal.gameObject);
+
+            LeanTween.scale(
+                goal.gameObject,
+                Vector3.zero,
+                destroyDuration
+            ).setEaseInBack();
+        }
+
+        yield return new WaitForSeconds(destroyDuration);
+
+        // Return items to their pool.
+        foreach (Item item in itemsToDestroy)
+        {
+            item.transform.localScale = Vector3.one;
+            ItemPool.Instance.ReturnItem(item);
+        }
+
+        // Collect goals through existing logic.
+        foreach (GoalItem goal in goalsToCollect)
+        {
+            goal.Collect();
+        }
     }
 
     public IEnumerator ExecuteBomb(int centerX, int centerY)
@@ -509,8 +631,291 @@ public class BoardOrchestrator : MonoBehaviour
             GameManager.Instance.EvaluateGameEnd();
     }
 
-#endregion
+#endregion */
 
+
+#region Bomb PowerUp
+
+    public bool CanBombTarget(int x, int y)
+    {
+        if (IsAnimating || BoardManager.Instance == null)
+            return false;
+
+        Cell cell = BoardManager.Instance.GetCell(x, y);
+
+        return cell != null &&
+               cell.IsPlayable &&
+               (cell.HasItem || cell.HasGoalItem);
+    }
+
+    /// <summary>
+    /// Shared 3x3 explosion logic.
+    /// Used by Bomb PowerUp and future Square Blast.
+    /// Does not handle board locking, gravity or cascades.
+    /// </summary>
+    private IEnumerator Explode3x3AreaRoutine(
+        int centerX,
+        int centerY)
+    {
+        BoardManager board = BoardManager.Instance;
+
+        List<Item> itemsToDestroy = new List<Item>(9);
+        List<GoalItem> goalsToCollect = new List<GoalItem>(9);
+
+        // 1. Collect affected objects within the 3x3 area.
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                Cell cell = board.GetCell(
+                    centerX + dx,
+                    centerY + dy
+                );
+
+                if (cell == null || !cell.IsPlayable)
+                    continue;
+
+                if (cell.HasItem)
+                {
+                    itemsToDestroy.Add(
+                        cell.ExtractItem()
+                    );
+                }
+                else if (cell.HasGoalItem)
+                {
+                    goalsToCollect.Add(
+                        cell.ExtractGoalItem()
+                    );
+                }
+            }
+        }
+
+        // 2. Play explosion VFX.
+        if (VFXManager.Instance != null)
+        {
+            Vector3 explosionPosition =
+                board.GridToWorldPosition(
+                    centerX,
+                    centerY
+                );
+
+            explosionPosition.y = 0.5f;
+
+            VFXManager.Instance.Play(
+                VFXType.BombPoof,
+                explosionPosition
+            );
+
+            VFXManager.Instance.Play(
+                VFXType.BombSmoke,
+                explosionPosition
+            );
+        }
+
+        // 3. Animate affected objects.
+        const float destroyDuration = 0.2f;
+
+        foreach (Item item in itemsToDestroy)
+        {
+            LeanTween.cancel(item.gameObject);
+
+            LeanTween.scale(
+                item.gameObject,
+                Vector3.zero,
+                destroyDuration
+            ).setEaseInBack();
+        }
+
+        foreach (GoalItem goal in goalsToCollect)
+        {
+            LeanTween.cancel(goal.gameObject);
+
+            LeanTween.scale(
+                goal.gameObject,
+                Vector3.zero,
+                destroyDuration
+            ).setEaseInBack();
+        }
+
+        yield return new WaitForSeconds(destroyDuration);
+
+        // 4. Return normal items to their pool.
+        foreach (Item item in itemsToDestroy)
+        {
+            item.transform.localScale = Vector3.one;
+
+            ItemPool.Instance.ReturnItem(item);
+        }
+
+        // 5. Collect GoalItems using existing goal logic.
+        foreach (GoalItem goal in goalsToCollect)
+        {
+            goal.Collect();
+        }
+    }
+
+    private IEnumerator ExecuteSquareBlastRoutine(
+        int centerX,
+        int centerY)
+    {
+        if (IsAnimating ||
+            BoardManager.Instance == null ||
+            GameManager.Instance == null ||
+            !GameManager.Instance.CanPlay() ||
+            GameManager.Instance.CurrentMoves <= 0)
+        {
+            yield break;
+        }
+
+        Cell centerCell =
+            BoardManager.Instance.GetCell(centerX, centerY);
+
+        // Validate the square again before activation.
+        if (!SquarePatternDetector.IsPartOfSquare(centerCell))
+            yield break;
+
+        // 1. Lock the board immediately.
+        IsAnimating = true;
+
+        ClearSelectionForBoardChange();
+
+        // 2. Spend exactly one Move.
+        // Do NOT touch PowerUpManager inventory.
+        GameManager.Instance.DecreaseMove();
+
+        Debug.Log(
+            $"<color=cyan>[Square Blast]</color> " +
+            $"Activated at ({centerX}, {centerY})"
+        );
+
+        // 3. Calculate target position.
+        Vector3 targetWorldPosition =
+            BoardManager.Instance.GridToWorldPosition(
+                centerX,
+                centerY
+            );
+
+        targetWorldPosition.y = 0.5f;
+
+        // 4. Fly Bomb2D from the top of the screen.
+        if (BombScreenFX.Instance != null)
+        {
+            yield return StartCoroutine(
+                BombScreenFX.Instance.PlayRoutine(
+                    targetWorldPosition,
+                    true
+                )
+            );
+        }
+        else
+        {
+            Debug.LogWarning(
+                "[Square Blast] BombScreenFX unavailable. " +
+                "Explosion will continue without screen animation."
+            );
+        }
+
+        // 5. Execute the shared 3x3 explosion.
+        yield return StartCoroutine(
+            Explode3x3AreaRoutine(
+                centerX,
+                centerY
+            )
+        );
+
+        // 6. Gravity.
+        yield return StartCoroutine(
+            BoardGravity.Instance.ApplyGravityRoutine()
+        );
+
+        // 7. Cascade and deadlock resolution.
+        List<Cell> matches =
+            MatchDetector.Instance.FindAllMatches();
+
+        yield return StartCoroutine(
+            ProcessBoardRoutine(matches)
+        );
+
+        // 8. Unlock board.
+        IsAnimating = false;
+
+        // 9. Check Win / Lose.
+        GameManager.Instance.EvaluateGameEnd();
+    }
+
+
+    /// <summary>
+    /// Bomb PowerUp execution.
+    /// Plays screen animation, explodes the area,
+    /// applies gravity and resolves cascades.
+    /// </summary>
+    public IEnumerator ExecuteBomb(int centerX, int centerY)
+    {
+        if (!CanBombTarget(centerX, centerY))
+            yield break;
+
+        // 1. Lock the board.
+        IsAnimating = true;
+        ClearSelectionForBoardChange();
+
+        // 2. Calculate the target world position.
+        Vector3 targetWorldPosition =
+            BoardManager.Instance.GridToWorldPosition(
+                centerX,
+                centerY
+            );
+
+        targetWorldPosition.y = 0.5f;
+
+        // 3. Play BombScreenFX before the explosion.
+        if (BombScreenFX.Instance != null)
+        {
+            yield return StartCoroutine(
+                BombScreenFX.Instance.PlayRoutine(
+                    targetWorldPosition
+                )
+            );
+        }
+        else
+        {
+            Debug.LogWarning(
+                "[Bomb] BombScreenFX missing. " +
+                "Executing explosion without screen animation."
+            );
+        }
+
+        // 4. Execute shared 3x3 explosion logic.
+        yield return StartCoroutine(
+            Explode3x3AreaRoutine(
+                centerX,
+                centerY
+            )
+        );
+
+        // 5. Apply gravity.
+        yield return StartCoroutine(
+            BoardGravity.Instance.ApplyGravityRoutine()
+        );
+
+        // 6. Resolve cascades and deadlocks.
+        List<Cell> matches =
+            MatchDetector.Instance.FindAllMatches();
+
+        yield return StartCoroutine(
+            ProcessBoardRoutine(matches)
+        );
+
+        // 7. Unlock the board.
+        IsAnimating = false;
+
+        // 8. Evaluate win / lose conditions.
+        if (GameManager.Instance != null)
+        {
+            GameManager.Instance.EvaluateGameEnd();
+        }
+    }
+
+#endregion
 
 
 #endregion
