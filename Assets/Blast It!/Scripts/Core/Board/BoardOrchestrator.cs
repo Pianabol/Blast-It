@@ -163,6 +163,24 @@ public class BoardOrchestrator : MonoBehaviour
             // Bu büyük While döngüsü, hamle kalana kadar veya oyun kazanılana kadar "Karıştır -> Varsa Patlat -> Hamle Kontrol Et" şeklinde döner.
         }
     }
+
+    private IEnumerator ResolveBoardAfterRemovalRoutine()
+    {
+        // Fill empty cells after item removal.
+        yield return StartCoroutine(
+            BoardGravity.Instance.ApplyGravityRoutine()
+        );
+
+        // Find matches created by gravity.
+        List<Cell> matches =
+            MatchDetector.Instance.FindAllMatches();
+
+        // Resolve cascades and deadlocks.
+        yield return StartCoroutine(
+            ProcessBoardRoutine(matches)
+        );
+    }
+
 #region PowerUps
     // shuffle sistemi
 
@@ -355,17 +373,9 @@ public class BoardOrchestrator : MonoBehaviour
             targetGoal.Collect();
         }
 
-        // Gravity starts after the hammer sequence ends.
+        // Resolve gravity, cascades and deadlocks.
         yield return StartCoroutine(
-            BoardGravity.Instance.ApplyGravityRoutine()
-        );
-
-        // Resolve cascades and deadlocks.
-        List<Cell> matches =
-            MatchDetector.Instance.FindAllMatches();
-
-        yield return StartCoroutine(
-            ProcessBoardRoutine(matches)
+            ResolveBoardAfterRemovalRoutine()
         );
 
         IsAnimating = false;
@@ -377,263 +387,6 @@ public class BoardOrchestrator : MonoBehaviour
 
 #endregion
     //Bomb ile alakalı
-/*
-#region Bomb PowerUp
-    public bool CanBombTarget(int x, int y)
-    {
-        if (IsAnimating || BoardManager.Instance == null)
-            return false;
-
-        Cell cell = BoardManager.Instance.GetCell(x, y);
-
-        return cell != null &&
-            cell.IsPlayable &&
-            (cell.HasItem || cell.HasGoalItem);
-    }
-
-
-    private IEnumerator Explode3x3AreaRoutine(int centerX, int centerY)
-    {
-        BoardManager board = BoardManager.Instance;
-
-        List<Item> itemsToDestroy = new List<Item>(9);
-        List<GoalItem> goalsToCollect = new List<GoalItem>(9);
-
-        // Find all affected cells.
-        for (int dx = -1; dx <= 1; dx++)
-        {
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                Cell cell = board.GetCell(
-                    centerX + dx,
-                    centerY + dy
-                );
-
-                if (cell == null || !cell.IsPlayable)
-                    continue;
-
-                if (cell.HasItem)
-                {
-                    itemsToDestroy.Add(cell.ExtractItem());
-                }
-                else if (cell.HasGoalItem)
-                {
-                    goalsToCollect.Add(cell.ExtractGoalItem());
-                }
-            }
-        }
-
-        // Play explosion VFX.
-        if (VFXManager.Instance != null)
-        {
-            Vector3 position = board.GridToWorldPosition(
-                centerX,
-                centerY
-            );
-
-            position.y = 0.5f;
-
-            VFXManager.Instance.Play(
-                VFXType.BombPoof,
-                position
-            );
-
-            VFXManager.Instance.Play(
-                VFXType.BombSmoke,
-                position
-            );
-        }
-
-        const float destroyDuration = 0.2f;
-
-        // Animate normal items.
-        foreach (Item item in itemsToDestroy)
-        {
-            LeanTween.cancel(item.gameObject);
-
-            LeanTween.scale(
-                item.gameObject,
-                Vector3.zero,
-                destroyDuration
-            ).setEaseInBack();
-        }
-
-        // Animate goal items.
-        foreach (GoalItem goal in goalsToCollect)
-        {
-            LeanTween.cancel(goal.gameObject);
-
-            LeanTween.scale(
-                goal.gameObject,
-                Vector3.zero,
-                destroyDuration
-            ).setEaseInBack();
-        }
-
-        yield return new WaitForSeconds(destroyDuration);
-
-        // Return items to their pool.
-        foreach (Item item in itemsToDestroy)
-        {
-            item.transform.localScale = Vector3.one;
-            ItemPool.Instance.ReturnItem(item);
-        }
-
-        // Collect goals through existing logic.
-        foreach (GoalItem goal in goalsToCollect)
-        {
-            goal.Collect();
-        }
-    }
-
-    public IEnumerator ExecuteBomb(int centerX, int centerY)
-    {
-        if (!CanBombTarget(centerX, centerY))
-            yield break;
-
-        // Lock the board during the entire operation.
-        IsAnimating = true;
-        ClearSelectionForBoardChange();
-
-            // Get the selected cell's world position.
-        Vector3 bombTargetWorldPosition =
-            BoardManager.Instance.GridToWorldPosition(
-                centerX,
-                centerY
-            );
-
-        bombTargetWorldPosition.y = 0.5f;
-
-        // Play the flying and shrinking Bomb2D animation
-        // before destroying any board items.
-        if (BombScreenFX.Instance != null)
-        {
-            yield return StartCoroutine(
-                BombScreenFX.Instance.PlayRoutine(
-                    bombTargetWorldPosition
-                )
-            );
-        }
-        else
-        {
-            Debug.LogWarning(
-                "[Bomb] BombScreenFX missing. " +
-                "Executing explosion without screen animation."
-            );
-        }
-
-        List<Item> itemsToDestroy = new List<Item>(9);
-        List<GoalItem> goalsToCollect = new List<GoalItem>(9);
-
-        // Scan the 3x3 area around the selected cell.
-        for (int dx = -1; dx <= 1; dx++)
-        {
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                Cell cell = BoardManager.Instance.GetCell(
-                    centerX + dx,
-                    centerY + dy
-                );
-
-                // Ignore out-of-bounds, Void and Obstacle cells.
-                if (cell == null || !cell.IsPlayable)
-                    continue;
-
-                if (cell.HasItem)
-                {
-                    itemsToDestroy.Add(cell.ExtractItem());
-                }
-                else if (cell.HasGoalItem)
-                {
-                    goalsToCollect.Add(cell.ExtractGoalItem());
-                }
-            }
-        }
-
-         // Play bomb explosion and smoke at the target position.
-        if (VFXManager.Instance != null)
-        {
-            Vector3 explosionPosition =
-                BoardManager.Instance.GridToWorldPosition(
-                    centerX, centerY
-                );
-
-            explosionPosition.y = 0.5f;
-
-            VFXManager.Instance.Play(
-                VFXType.BombPoof,
-                explosionPosition
-            );
-
-            VFXManager.Instance.Play(
-                VFXType.BombSmoke,
-                explosionPosition
-            );
-        }
-
-        // Animate all affected objects simultaneously.
-        const float destroyDuration = 0.2f;
-
-        foreach (Item item in itemsToDestroy)
-        {
-            LeanTween.cancel(item.gameObject);
-
-            LeanTween.scale(
-                item.gameObject,
-                Vector3.zero,
-                destroyDuration
-            ).setEaseInBack();
-        }
-
-        foreach (GoalItem goal in goalsToCollect)
-        {
-            LeanTween.cancel(goal.gameObject);
-
-            LeanTween.scale(
-                goal.gameObject,
-                Vector3.zero,
-                destroyDuration
-            ).setEaseInBack();
-        }
-
-        yield return new WaitForSeconds(destroyDuration);
-
-        // Return normal items to their pool.
-        foreach (Item item in itemsToDestroy)
-        {
-            item.transform.localScale = Vector3.one;
-            ItemPool.Instance.ReturnItem(item);
-        }
-
-        // Collect goals through the existing goal system.
-        foreach (GoalItem goal in goalsToCollect)
-        {
-            goal.Collect();
-        }
-
-        // Fill empty cells using the existing gravity system.
-        yield return StartCoroutine(
-            BoardGravity.Instance.ApplyGravityRoutine()
-        );
-
-        // Resolve matches, cascades and deadlocks.
-        List<Cell> matches =
-            MatchDetector.Instance.FindAllMatches();
-
-        yield return StartCoroutine(
-            ProcessBoardRoutine(matches)
-        );
-
-        // Unlock only after every board operation finishes.
-        IsAnimating = false;
-
-        if (GameManager.Instance != null)
-            GameManager.Instance.EvaluateGameEnd();
-    }
-
-#endregion */
-
-
 #region Bomb PowerUp
 
     public bool CanBombTarget(int x, int y)
@@ -823,17 +576,9 @@ public class BoardOrchestrator : MonoBehaviour
             )
         );
 
-        // 6. Gravity.
+        // 6. Resolve gravity, cascades and deadlocks.
         yield return StartCoroutine(
-            BoardGravity.Instance.ApplyGravityRoutine()
-        );
-
-        // 7. Cascade and deadlock resolution.
-        List<Cell> matches =
-            MatchDetector.Instance.FindAllMatches();
-
-        yield return StartCoroutine(
-            ProcessBoardRoutine(matches)
+            ResolveBoardAfterRemovalRoutine()
         );
 
         // 8. Unlock board.
@@ -892,17 +637,9 @@ public class BoardOrchestrator : MonoBehaviour
             )
         );
 
-        // 5. Apply gravity.
+        // 5. Resolve gravity, cascades and deadlocks.
         yield return StartCoroutine(
-            BoardGravity.Instance.ApplyGravityRoutine()
-        );
-
-        // 6. Resolve cascades and deadlocks.
-        List<Cell> matches =
-            MatchDetector.Instance.FindAllMatches();
-
-        yield return StartCoroutine(
-            ProcessBoardRoutine(matches)
+            ResolveBoardAfterRemovalRoutine()
         );
 
         // 7. Unlock the board.
@@ -916,7 +653,6 @@ public class BoardOrchestrator : MonoBehaviour
     }
 
 #endregion
-
 
 #endregion
 

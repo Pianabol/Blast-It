@@ -9,6 +9,10 @@ public class BoardManager : MonoBehaviour
     [Header("Board Settings")]
     [SerializeField] private float cellSize = 1.2f;
 
+    [Header("Initial Board Validation")]
+    [SerializeField, Min(1)]
+    private int maxInitialBoardAttempts = 30;
+
     [Header("Transform References")]
     [SerializeField] private Transform boardRoot; 
 
@@ -71,6 +75,9 @@ public class BoardManager : MonoBehaviour
 
         // 3. AŞAMA: Kalan boşlukları (IsEmpty) Normal Taşlarla Doldur
         FillBoardWithRandomItems();
+
+        // Validate the initial board before gameplay starts.
+        EnsurePlayableInitialBoard();
 
         // 4. AŞAMA: Kamerayı Tahtaya Göre Otomatik Boyutlandır
         if (CameraManager.Instance != null)
@@ -156,6 +163,84 @@ public class BoardManager : MonoBehaviour
             }
         }
     }
+
+    private void EnsurePlayableInitialBoard()
+    {
+        MatchDetector detector = MatchDetector.Instance;
+
+        if (detector == null || ItemPool.Instance == null)
+        {
+            Debug.LogError(
+                "[BoardManager] Initial board validation failed: " +
+                "required manager is missing."
+            );
+            return;
+        }
+
+        for (int attempt = 1;
+            attempt <= maxInitialBoardAttempts;
+            attempt++)
+        {
+            // The board must have at least one playable move
+            // and no automatic matches at level start.
+            bool hasMatches =
+                detector.FindAllMatches().Count > 0;
+
+            bool hasAvailableMove =
+                !hasMatches && detector.HasAvailableMove();
+
+            if (!hasMatches && hasAvailableMove)
+            {
+                if (attempt > 1)
+                {
+                    Debug.Log(
+                        $"[BoardManager] Playable board generated " +
+                        $"after {attempt} attempts."
+                    );
+                }
+
+                return;
+            }
+
+            if (attempt == maxInitialBoardAttempts)
+                break;
+
+            // Only recycle normal Items.
+            // Preserve GoalItems and the board layout.
+            ClearNormalItemsForRegeneration();
+
+            FillBoardWithRandomItems();
+        }
+
+        Debug.LogError(
+            "[BoardManager] Could not generate a playable " +
+            $"starting board after {maxInitialBoardAttempts} attempts. " +
+            "Check level layout and allowed item types."
+        );
+    }
+
+    private void ClearNormalItemsForRegeneration()
+    {
+        for (int x = 0; x < width; x++)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                Cell cell = grid[x, y];
+
+                if (cell == null || !cell.HasItem)
+                    continue;
+
+                Item item = cell.ExtractItem();
+
+                LeanTween.cancel(item.gameObject);
+
+                item.transform.localScale = Vector3.one;
+
+                ItemPool.Instance.ReturnItem(item);
+            }
+        }
+    }
+
 
     public void ClearBoard()
     {

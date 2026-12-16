@@ -102,15 +102,56 @@ public class UIManager : MonoBehaviour, IGameStateListener
         }
     }
 
+    
     public void Btn_NextLevel()
     {
-        if (LevelManager.Instance != null) LevelManager.Instance.LoadNextLevel();
+        LevelManager levelManager = LevelManager.Instance;
+        GameManager gameManager = GameManager.Instance;
+
+        if (levelManager == null || gameManager == null)
+        {
+            Debug.LogError(
+                "[UIManager] Required managers are missing."
+            );
+            return;
+        }
+
+        // Prevent invalid transitions after the final level.
+        if (!levelManager.HasNextLevel)
+        {
+            Debug.Log(
+                "[UIManager] All levels completed."
+            );
+            return;
+        }
+
+        // 1. Load the new level.
+        levelManager.LoadNextLevel();
+
+        // 2. Activate gameplay and update UI panels.
+        gameManager.ChangeState(GameState.Playing);
     }
 
     public void Btn_Restart()
     {
-        if (LevelManager.Instance != null) LevelManager.Instance.LoadCurrentLevel();
+        LevelManager levelManager = LevelManager.Instance;
+        GameManager gameManager = GameManager.Instance;
+
+        if (levelManager == null || gameManager == null)
+        {
+            Debug.LogError(
+                "[UIManager] Required managers are missing."
+            );
+            return;
+        }
+
+        // 1. Reload current level and reset moves/goals.
+        levelManager.LoadCurrentLevel();
+
+        // 2. Restore playable state and update UI panels.
+        gameManager.ChangeState(GameState.Playing);
     }
+
 
     public void Btn_Home()
     {

@@ -53,18 +53,31 @@ public class LevelManager : MonoBehaviour
         }
     }
 
-    public void LoadNextLevel()
+        
+    public bool HasNextLevel
     {
-        currentLevelIndex++;
-
-        if (allLevels != null &&
-            currentLevelIndex < allLevels.Length)
+        get
         {
-            LoadCurrentLevel();
-        }
-        else
-        {
-            Debug.Log("[LevelManager] All levels completed.");
+            return allLevels != null &&
+                currentLevelIndex + 1 < allLevels.Length &&
+                allLevels[currentLevelIndex + 1] != null;
         }
     }
+
+    public void LoadNextLevel()
+    {
+        // Do not increase the index if no valid level exists.
+        if (!HasNextLevel)
+        {
+            Debug.Log(
+                "[LevelManager] No next level available."
+            );
+            return;
+        }
+
+        currentLevelIndex++;
+
+        LoadCurrentLevel();
+    }
+
 }
