@@ -44,6 +44,45 @@ public static class SquarePatternDetector
         return false;
     }
 
+    public static bool HasAnySquare()
+    {
+        BoardManager board = BoardManager.Instance;
+
+        if (board == null ||
+            board.Width < 2 ||
+            board.Height < 2)
+        {
+            return false;
+        }
+
+        // Scan each possible 2x2 square exactly once.
+        for (int x = 0; x < board.Width - 1; x++)
+        {
+            for (int y = 0; y < board.Height - 1; y++)
+            {
+                Cell topLeft = board.GetCell(x, y);
+
+                if (topLeft == null ||
+                    !topLeft.IsPlayable ||
+                    !topLeft.HasItem)
+                {
+                    continue;
+                }
+
+                if (IsMatchingSquare(
+                    board,
+                    x,
+                    y,
+                    topLeft.CurrentItem.Type))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsMatchingSquare(
         BoardManager board,
         int startX,

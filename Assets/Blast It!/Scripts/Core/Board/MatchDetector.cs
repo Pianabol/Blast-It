@@ -101,49 +101,85 @@ public class MatchDetector : MonoBehaviour
     /// Tahtada oyuncunun yapabileceği geçerli bir hamle olup olmadığını kontrol eder.
     /// Sadece sağındaki ve üstündeki taşla "Sahte Takas (Simulated Swap)" uygular.
     /// </summary>
+    
     public bool HasAvailableMove()
     {
-        int width = BoardManager.Instance.Width;
-        int height = BoardManager.Instance.Height;
+        BoardManager board = BoardManager.Instance;
 
+        if (board == null)
+            return false;
+
+        // 1. Square Blast is also a valid playable move.
+        // Check existing 2x2 squares before simulating swaps.
+        if (SquarePatternDetector.HasAnySquare())
+        {
+            return true;
+        }
+
+        int width = board.Width;
+        int height = board.Height;
+
+        // 2. Check normal Match-3 swap possibilities.
         for (int x = 0; x < width; x++)
         {
             for (int y = 0; y < height; y++)
             {
-                Cell currentCell = BoardManager.Instance.GetCell(x, y);
+                Cell currentCell = board.GetCell(x, y);
 
-                // Eğer hücre boşsa veya oynatılamazsa (Void/Obstacle) geç
-                if (currentCell == null || !currentCell.IsPlayable || !currentCell.HasItem) 
+                if (currentCell == null ||
+                    !currentCell.IsPlayable ||
+                    !currentCell.HasItem)
+                {
                     continue;
+                }
 
-                // 1. SAĞDAKİ komşu ile hayali takas denemesi
+                // Check the right neighbor.
                 if (x + 1 < width)
                 {
-                    Cell rightCell = BoardManager.Instance.GetCell(x + 1, y);
-                    if (rightCell != null && rightCell.IsPlayable && rightCell.HasItem)
+                    Cell rightCell = board.GetCell(x + 1, y);
+
+                    if (rightCell != null &&
+                        rightCell.IsPlayable &&
+                        rightCell.HasItem)
                     {
-                        if (SimulateSwapAndCheck(currentCell, rightCell))
-                            return true; // Geçerli hamle bulundu, aramayı kes!
+                        if (SimulateSwapAndCheck(
+                            currentCell,
+                            rightCell))
+                        {
+                            return true;
+                        }
                     }
                 }
 
-                // 2. YUKARIDAKİ komşu ile hayali takas denemesi
+                // Check the upper neighbor.
                 if (y + 1 < height)
                 {
-                    Cell upCell = BoardManager.Instance.GetCell(x, y + 1);
-                    if (upCell != null && upCell.IsPlayable && upCell.HasItem)
+                    Cell upperCell = board.GetCell(x, y + 1);
+
+                    if (upperCell != null &&
+                        upperCell.IsPlayable &&
+                        upperCell.HasItem)
                     {
-                        if (SimulateSwapAndCheck(currentCell, upCell))
-                            return true; // Geçerli hamle bulundu, aramayı kes!
+                        if (SimulateSwapAndCheck(
+                            currentCell,
+                            upperCell))
+                        {
+                            return true;
+                        }
                     }
                 }
             }
         }
 
-        // Bütün tahta tarandı ama hiçbir takas eşleşme yaratmadı. OYUN KİLİTLENDİ!
-        Debug.Log("<color=red>[Deadlock]</color> Tahtada yapılabilecek hiçbir hamle kalmadı!");
-        return false; 
+        // 3. No available Square Blast or Match-3 swap.
+        Debug.Log(
+            "<color=red>[Deadlock]</color> " +
+            "No available moves. Shuffle required."
+        );
+
+        return false;
     }
+
 
     /// <summary>
     /// İki hücrenin datasını anlık olarak değiştirip eşleşme var mı diye bakar, sonra veriyi geri çevirir.
