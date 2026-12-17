@@ -108,6 +108,27 @@ public class BoardGravity : MonoBehaviour
                         itemFell = true;
                         break;
                     }
+
+                    else if (upperCell.HasSpecialItem)
+                    {
+                        SpecialItem special =
+                            upperCell.ExtractSpecialItem();
+
+                        currentCell.SetSpecialItem(special);
+                        special.UpdateCoordinates(x, y);
+
+                        Vector3 targetPos =
+                            BoardManager.Instance.GridToWorldPosition(x, y);
+
+                        targetPos.y = 0.5f;
+
+                        special.MoveTo(targetPos, dropDuration);
+
+                        gravityApplied = true;
+                        itemFell = true;
+                        break;
+                    }
+
                 }
 
                 // Spawn a new object when nothing can fall.

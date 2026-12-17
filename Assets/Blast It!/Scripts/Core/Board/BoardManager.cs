@@ -267,6 +267,30 @@ public class BoardManager : MonoBehaviour
                             goalToReturn.transform.localScale = Vector3.one;
                             GoalItemPool.Instance.ReturnItem(goalToReturn);
                         }
+
+                        // 3. Return SpecialItems to their pool.
+                        if (grid[x, y].HasSpecialItem)
+                        {
+                            SpecialItem specialToReturn =
+                                grid[x, y].ExtractSpecialItem();
+
+                            specialToReturn.transform.localScale =
+                                Vector3.one;
+
+                            if (SpecialItemPool.Instance != null)
+                            {
+                                SpecialItemPool.Instance.ReturnItem(
+                                    specialToReturn
+                                );
+                            }
+                            else
+                            {
+                                Debug.LogError(
+                                    "[BoardManager] SpecialItemPool is missing."
+                                );
+                            }
+                        }
+
                     }
                 }
             }

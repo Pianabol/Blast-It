@@ -294,6 +294,16 @@ public class MatchDetector : MonoBehaviour
             {
                 Cell current = board.GetCell(x, y);
 
+
+                // An activatable SpecialItem is a valid move.
+                if (current != null &&
+                    current.IsPlayable &&
+                    current.HasSpecialItem)
+                {
+                    return true;
+                }
+
+
                 if (current == null ||
                     !current.IsPlayable ||
                     !current.HasItem)

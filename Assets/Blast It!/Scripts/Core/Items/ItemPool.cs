@@ -7,23 +7,31 @@ public class ItemPool : MonoBehaviour
 
     [Header("Pool Settings")]
     [Tooltip("Her renkten/tipten sahnede üretilecek prefabları buraya ekle")]
-    [SerializeField] private Item[] itemPrefabs; 
+    [SerializeField] private Item[] itemPrefabs;
     [SerializeField] private int initialSizePerType = 20;
 
     [Header("Hierarchy")]
-    [Tooltip("Havuzdaki objelerin duracağı yer. Hierarchy'i temiz tutar.")]
-    [SerializeField] private Transform poolRoot; 
+    [Tooltip("Havuzdaki objelerin duracağı yer.")]
+    [SerializeField] private Transform poolRoot;
 
     private Dictionary<ItemType, Queue<Item>> poolDictionary;
-    
-    // YENİ: Bu levelda düşmesine izin verilen renklerin listesi
     private List<ItemType> allowedItemTypes = new List<ItemType>();
+
+    // Warn once per level when the allowed item list is empty.
+    private bool missingAllowedItemsWarningShown;
+
+    // Warn once per type when its pool first needs to expand.
+    private readonly HashSet<ItemType> poolExpansionWarnings = new HashSet<ItemType>();
 
     private void Awake()
     {
-        if (Instance == null) Instance = this;
-        else Destroy(gameObject);
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
 
+        Instance = this;
         InitializePool();
     }
 
@@ -37,60 +45,93 @@ public class ItemPool : MonoBehaviour
             poolRoot.SetParent(transform);
         }
 
+        if (itemPrefabs == null || itemPrefabs.Length == 0)
+        {
+            Debug.LogError("[ItemPool] Item prefab listesi boş!");
+            return;
+        }
+
         foreach (Item prefab in itemPrefabs)
         {
+            if (prefab == null)
+            {
+                Debug.LogError("[ItemPool] Item Prefabs listesinde boş prefab referansı var!");
+                continue;
+            }
+
             ItemType type = prefab.Type;
+
+            if (poolDictionary.ContainsKey(type))
+            {
+                Debug.LogError($"[ItemPool] {type} tipi birden fazla prefab ile tanımlanmış!");
+                continue;
+            }
+
             Queue<Item> objectPool = new Queue<Item>();
 
             for (int i = 0; i < initialSizePerType; i++)
             {
-                Item newObj = Instantiate(prefab, poolRoot);
-                newObj.gameObject.SetActive(false); 
-                objectPool.Enqueue(newObj);
+                Item newItem = Instantiate(prefab, poolRoot);
+                newItem.gameObject.SetActive(false);
+                objectPool.Enqueue(newItem);
             }
 
             poolDictionary.Add(type, objectPool);
         }
-        
-        Debug.Log("<color=green>[ItemPool]</color> Tüm taşlar havuzda uykuya yatırıldı.");
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log("[ItemPool] Item havuzları hazır.");
+#endif
     }
 
-    // YENİ: BoardManager oyun başlarken bu metodu çağırıp izin verilen renkleri belirler
     public void SetAllowedItems(List<ItemType> newAllowedItems)
     {
         allowedItemTypes = newAllowedItems;
-        Debug.Log($"<color=green>[ItemPool]</color> Havuz filtrelendi. Bu levelda {allowedItemTypes.Count} çeşit renk kullanılacak.");
+        missingAllowedItemsWarningShown = false;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        int count = allowedItemTypes != null ? allowedItemTypes.Count : 0;
+        Debug.Log($"[ItemPool] Bu level için izin verilen ItemType sayısı: {count}");
+#endif
     }
 
     /// <summary>
-    /// Tahtayı doldururken SADECE İZİN VERİLEN (Allowed) renklerden rastgele bir taş verir.
+    /// Returns a random item from the level's allowed types.
+    /// Falls back to all prefabs when no types are configured.
     /// </summary>
     public Item GetRandomItem()
     {
-        if (itemPrefabs.Length == 0) return null;
+        if (itemPrefabs == null || itemPrefabs.Length == 0)
+            return null;
 
-        // YENİ: Eğer liste boşsa (tasarımcı hata yaptıysa) güvenlik olarak eski sisteme dönüp tüm renklerden birini seç.
         if (allowedItemTypes == null || allowedItemTypes.Count == 0)
         {
-            Debug.LogWarning("[ItemPool] Allowed Items listesi boş! Havuzdan kısıtlamasız rastgele taş çekiliyor.");
+            if (!missingAllowedItemsWarningShown)
+            {
+                Debug.LogWarning(
+                    "[ItemPool] Allowed Items listesi boş. " +
+                    "Tüm prefab tipleri arasından seçim yapılıyor."
+                );
+                missingAllowedItemsWarningShown = true;
+            }
+
             int randomIndex = Random.Range(0, itemPrefabs.Length);
-            return GetItem(itemPrefabs[randomIndex].Type);
+            Item prefab = itemPrefabs[randomIndex];
+            return prefab != null ? GetItem(prefab.Type) : null;
         }
 
-        // Tasarımcının belirlediği listeden rastgele bir renk seç
         ItemType randomType = allowedItemTypes[Random.Range(0, allowedItemTypes.Count)];
         return GetItem(randomType);
     }
 
     public Item GetItem(ItemType type)
     {
-        if (!poolDictionary.ContainsKey(type))
+        if (poolDictionary == null || !poolDictionary.TryGetValue(type, out Queue<Item> pool))
         {
-            Debug.LogError($"[ItemPool] Havuzda {type} tipi bulunamadı! Prefab'ı ekledin mi?");
+            Debug.LogError($"[ItemPool] {type} tipi için havuz bulunamadı!");
             return null;
         }
 
-        Queue<Item> pool = poolDictionary[type];
         Item itemToReuse;
 
         if (pool.Count > 0)
@@ -99,25 +140,37 @@ public class ItemPool : MonoBehaviour
         }
         else
         {
-            Debug.LogWarning($"[ItemPool] {type} havuzu yetersiz kaldı! Yeni obje üretiliyor.");
+            if (poolExpansionWarnings.Add(type))
+            {
+                Debug.LogWarning($"[ItemPool] {type} havuzu genişletiliyor (bu tip için ilk uyarı).");
+            }
+
             Item prefabToSpawn = GetPrefabByType(type);
+            if (prefabToSpawn == null)
+            {
+                Debug.LogError($"[ItemPool] {type} prefabı bulunamadı!");
+                return null;
+            }
+
             itemToReuse = Instantiate(prefabToSpawn, poolRoot);
         }
 
         itemToReuse.gameObject.SetActive(true);
         itemToReuse.Initialize(type);
-        
         return itemToReuse;
     }
 
     public void ReturnItem(Item item)
     {
-        item.gameObject.SetActive(false); 
-        item.transform.position = poolRoot.position; 
+        if (item == null)
+            return;
 
-        if (poolDictionary.ContainsKey(item.Type))
+        item.gameObject.SetActive(false);
+        item.transform.position = poolRoot.position;
+
+        if (poolDictionary != null && poolDictionary.TryGetValue(item.Type, out Queue<Item> pool))
         {
-            poolDictionary[item.Type].Enqueue(item);
+            pool.Enqueue(item);
         }
         else
         {
@@ -127,10 +180,21 @@ public class ItemPool : MonoBehaviour
 
     private Item GetPrefabByType(ItemType type)
     {
+        if (itemPrefabs == null)
+            return null;
+
         foreach (Item prefab in itemPrefabs)
         {
-            if (prefab.Type == type) return prefab;
+            if (prefab != null && prefab.Type == type)
+                return prefab;
         }
+
         return null;
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+            Instance = null;
     }
 }

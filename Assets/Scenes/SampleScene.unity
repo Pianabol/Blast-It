@@ -4504,6 +4504,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BoardManager
   cellSize: 1.2
+  maxInitialBoardAttempts: 30
   boardRoot: {fileID: 1030442841}
   visualController: {fileID: 450136547}
 --- !u!1 &1566479008
