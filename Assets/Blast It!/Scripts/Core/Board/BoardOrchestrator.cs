@@ -15,9 +15,9 @@ public class BoardOrchestrator : MonoBehaviour
     [Header("Special Item Spawn Tuning")]
     [SerializeField] private SpecialSpawnTuning specialSpawnTuning =
         new SpecialSpawnTuning();
-    
+
     // GameManager'ın durumu okuyabilmesi için public property yaptık
-    public bool IsAnimating { get; private set; } 
+    public bool IsAnimating { get; private set; }
 
     private void Awake()
     {
@@ -25,7 +25,7 @@ public class BoardOrchestrator : MonoBehaviour
         else Destroy(gameObject);
     }
 
-    
+
     public void OnCellClicked(int x, int y)
     {
         if (GameManager.Instance != null &&
@@ -38,7 +38,7 @@ public class BoardOrchestrator : MonoBehaviour
         Cell clickedCell =
             BoardManager.Instance.GetCell(x, y);
 
-        
+
         if (clickedCell == null || !clickedCell.IsPlayable)
             return;
 
@@ -140,7 +140,7 @@ public class BoardOrchestrator : MonoBehaviour
     /// <summary>
     /// Patlatma, Yerçekimi ve Zincirleme Reaksiyon (Cascade) döngüsünü yönetir.
     /// </summary>
-  
+
     private IEnumerator ProcessBoardRoutine(List<Cell> matchesToResolve)
     {
         List<Cell> currentMatches = matchesToResolve;
@@ -303,26 +303,29 @@ public class BoardOrchestrator : MonoBehaviour
     }
 
 
+
     public void PrepareForLevelReload()
     {
-        // Stop active Swap, Match, Cascade and
-        // SpecialItem activation coroutines.
+        // 1. Stop all active board coroutines.
         StopAllCoroutines();
 
-        // Clear the selected cell and restore
-        // its normal visual state.
+        // 2. Return detached explosion objects
+        // to their pools without collecting goals.
+        BoardExplosionResolver.CleanupPendingRemovals();
+
+        // 3. Clear selection and restore visuals.
         ClearSelectionForBoardChange();
 
-        // Reset the board operation lock.
+        // 4. Reset the board operation lock.
         IsAnimating = false;
 
     #if UNITY_EDITOR || DEVELOPMENT_BUILD
         Debug.Log(
-            "[BoardOrchestrator] Board operations stopped for level reload."
+            "[BoardOrchestrator] Board operations stopped " +
+            "and pending explosion objects cleaned for level reload."
         );
     #endif
     }
-
 
 #endregion
 
@@ -339,8 +342,8 @@ public class BoardOrchestrator : MonoBehaviour
             (cell.HasItem || cell.HasGoalItem);
     }
 
-    
-    
+
+
     public IEnumerator ExecuteHammer(int x, int y)
     {
         if (!CanHammerTarget(x, y))
@@ -480,106 +483,6 @@ public class BoardOrchestrator : MonoBehaviour
     /// Used by Bomb PowerUp and future Square Blast.
     /// Does not handle board locking, gravity or cascades.
     /// </summary>
-    private IEnumerator Explode3x3AreaRoutine(
-        int centerX,
-        int centerY)
-    {
-        BoardManager board = BoardManager.Instance;
-
-        List<Item> itemsToDestroy = new List<Item>(9);
-        List<GoalItem> goalsToCollect = new List<GoalItem>(9);
-
-        // 1. Collect affected objects within the 3x3 area.
-        for (int dx = -1; dx <= 1; dx++)
-        {
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                Cell cell = board.GetCell(
-                    centerX + dx,
-                    centerY + dy
-                );
-
-                if (cell == null || !cell.IsPlayable)
-                    continue;
-
-                if (cell.HasItem)
-                {
-                    itemsToDestroy.Add(
-                        cell.ExtractItem()
-                    );
-                }
-                else if (cell.HasGoalItem)
-                {
-                    goalsToCollect.Add(
-                        cell.ExtractGoalItem()
-                    );
-                }
-            }
-        }
-
-        // 2. Play explosion VFX.
-        if (VFXManager.Instance != null)
-        {
-            Vector3 explosionPosition =
-                board.GridToWorldPosition(
-                    centerX,
-                    centerY
-                );
-
-            explosionPosition.y = 0.5f;
-
-            VFXManager.Instance.Play(
-                VFXType.BombPoof,
-                explosionPosition
-            );
-
-            VFXManager.Instance.Play(
-                VFXType.BombSmoke,
-                explosionPosition
-            );
-        }
-
-        // 3. Animate affected objects.
-        const float destroyDuration = 0.2f;
-
-        foreach (Item item in itemsToDestroy)
-        {
-            LeanTween.cancel(item.gameObject);
-
-            LeanTween.scale(
-                item.gameObject,
-                Vector3.zero,
-                destroyDuration
-            ).setEaseInBack();
-        }
-
-        foreach (GoalItem goal in goalsToCollect)
-        {
-            LeanTween.cancel(goal.gameObject);
-
-            LeanTween.scale(
-                goal.gameObject,
-                Vector3.zero,
-                destroyDuration
-            ).setEaseInBack();
-        }
-
-        yield return new WaitForSeconds(destroyDuration);
-
-        // 4. Return normal items to their pool.
-        foreach (Item item in itemsToDestroy)
-        {
-            item.transform.localScale = Vector3.one;
-
-            ItemPool.Instance.ReturnItem(item);
-        }
-
-        // 5. Collect GoalItems using existing goal logic.
-        foreach (GoalItem goal in goalsToCollect)
-        {
-            goal.Collect();
-        }
-    }
 
     private IEnumerator ExecuteSpecialItemRoutine(Cell origin)
     {
@@ -599,50 +502,16 @@ public class BoardOrchestrator : MonoBehaviour
             yield break;
         }
 
+        // Lock the board during special item activation.
         IsAnimating = true;
         ClearSelectionForBoardChange();
 
         // Collect affected cells, including chain reactions.
-        HashSet<Cell> affectedCells = new HashSet<Cell>();
-        HashSet<Cell> activatedSpecials = new HashSet<Cell>();
-        Queue<Cell> pendingSpecials = new Queue<Cell>();
-
-        pendingSpecials.Enqueue(origin);
-
-        while (pendingSpecials.Count > 0)
-        {
-            Cell specialCell = pendingSpecials.Dequeue();
-
-            if (!specialCell.HasSpecialItem ||
-                !activatedSpecials.Add(specialCell))
-            {
-                continue;
-            }
-
-            HashSet<Cell> localTargets = new HashSet<Cell>();
-
-            if (!specialManager.TryCollectTargets(
-                    specialCell,
-                    localTargets))
-            {
-                continue;
-            }
-
-            affectedCells.Add(specialCell);
-
-            foreach (Cell target in localTargets)
-            {
-                affectedCells.Add(target);
-
-                // Activate any other SpecialItems hit
-                // by this explosion.
-                if (target.HasSpecialItem &&
-                    !activatedSpecials.Contains(target))
-                {
-                    pendingSpecials.Enqueue(target);
-                }
-            }
-        }
+        HashSet<Cell> affectedCells =
+            BoardExplosionResolver.CollectSpecialChainTargets(
+                origin,
+                specialManager
+            );
 
         if (affectedCells.Count == 0)
         {
@@ -653,107 +522,26 @@ public class BoardOrchestrator : MonoBehaviour
         // Spend exactly one move for the activation.
         gameManager.DecreaseMove();
 
-        List<Item> normalItems = new List<Item>();
-        List<GoalItem> goalItems = new List<GoalItem>();
-        List<SpecialItem> specialItems =
-            new List<SpecialItem>();
-
-        const float destroyDuration = 0.2f;
-
-        // Remove affected objects from the board
-        // and play their destruction animations.
-        foreach (Cell cell in affectedCells)
-        {
-            Vector3 effectPosition =
-                BoardManager.Instance.GridToWorldPosition(
-                    cell.X,
-                    cell.Y
-                );
-
-            effectPosition.y = 0.5f;
-
-            if (VFXManager.Instance != null)
-            {
-                VFXManager.Instance.Play(
-                    VFXType.NormalMatchBurst,
-                    effectPosition
-                );
-            }
-
-            if (cell.HasItem)
-            {
-                Item item = cell.ExtractItem();
-                normalItems.Add(item);
-
-                LeanTween.cancel(item.gameObject);
-
-                LeanTween.scale(
-                    item.gameObject,
-                    Vector3.zero,
-                    destroyDuration
-                ).setEaseInBack();
-            }
-            else if (cell.HasGoalItem)
-            {
-                GoalItem goal = cell.ExtractGoalItem();
-                goalItems.Add(goal);
-
-                LeanTween.cancel(goal.gameObject);
-
-                LeanTween.scale(
-                    goal.gameObject,
-                    Vector3.zero,
-                    destroyDuration
-                ).setEaseInBack();
-            }
-            else if (cell.HasSpecialItem)
-            {
-                SpecialItem special =
-                    cell.ExtractSpecialItem();
-
-                specialItems.Add(special);
-
-                LeanTween.cancel(special.gameObject);
-
-                LeanTween.scale(
-                    special.gameObject,
-                    Vector3.zero,
-                    destroyDuration
-                ).setEaseInBack();
-            }
-        }
-
-        yield return new WaitForSeconds(destroyDuration);
-
-        // Return normal items to their pool.
-        foreach (Item item in normalItems)
-        {
-            item.transform.localScale = Vector3.one;
-            ItemPool.Instance.ReturnItem(item);
-        }
-
-        // Collect goals through the existing goal system.
-        foreach (GoalItem goal in goalItems)
-        {
-            goal.transform.localScale = Vector3.one;
-            goal.Collect();
-        }
-
-        // Return activated SpecialItems to their pool.
-        foreach (SpecialItem special in specialItems)
-        {
-            SpecialItemPool.Instance.ReturnItem(special);
-        }
+        // Remove affected items and play destruction animations.
+        yield return StartCoroutine(
+            BoardExplosionResolver.RemoveAffectedCellsRoutine(
+                affectedCells
+            )
+        );
 
         // Apply gravity and resolve cascades/deadlocks.
         yield return StartCoroutine(
             ResolveBoardAfterRemovalRoutine()
         );
 
+        // Unlock the board after all operations finish.
         IsAnimating = false;
 
+        // Evaluate win/lose conditions.
         gameManager.EvaluateGameEnd();
     }
+
+
 
     private IEnumerator ExecuteSquareBlastRoutine(
         int centerX,
@@ -818,7 +606,7 @@ public class BoardOrchestrator : MonoBehaviour
 
         // 5. Execute the shared 3x3 explosion.
         yield return StartCoroutine(
-            Explode3x3AreaRoutine(
+            BoardExplosionResolver.Explode3x3AreaRoutine(
                 centerX,
                 centerY
             )
@@ -878,12 +666,14 @@ public class BoardOrchestrator : MonoBehaviour
         }
 
         // 4. Execute shared 3x3 explosion logic.
+
         yield return StartCoroutine(
-            Explode3x3AreaRoutine(
+            BoardExplosionResolver.Explode3x3AreaRoutine(
                 centerX,
                 centerY
             )
         );
+
 
         // 5. Resolve gravity, cascades and deadlocks.
         yield return StartCoroutine(
@@ -904,7 +694,7 @@ public class BoardOrchestrator : MonoBehaviour
 
 #endregion
 
-    
+
     private IEnumerator SwapRoutine(Cell cellA, Cell cellB)
     {
         IsAnimating = true;
