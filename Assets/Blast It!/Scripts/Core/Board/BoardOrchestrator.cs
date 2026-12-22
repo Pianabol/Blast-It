@@ -11,6 +11,10 @@ public class BoardOrchestrator : MonoBehaviour
     [SerializeField] private float selectionLiftHeight = 1.0f;
 
     private Cell firstSelectedCell;
+
+    [Header("Special Item Spawn Tuning")]
+    [SerializeField] private SpecialSpawnTuning specialSpawnTuning =
+        new SpecialSpawnTuning();
     
     // GameManager'ın durumu okuyabilmesi için public property yaptık
     public bool IsAnimating { get; private set; } 
@@ -137,9 +141,7 @@ public class BoardOrchestrator : MonoBehaviour
     /// Patlatma, Yerçekimi ve Zincirleme Reaksiyon (Cascade) döngüsünü yönetir.
     /// </summary>
   
-    private IEnumerator ProcessBoardRoutine(
-        List<Cell> matchesToResolve,
-        Cell preferredSpawnCell = null)
+    private IEnumerator ProcessBoardRoutine(List<Cell> matchesToResolve)
     {
         List<Cell> currentMatches = matchesToResolve;
 
@@ -152,16 +154,8 @@ public class BoardOrchestrator : MonoBehaviour
             // Resolve matches and create SpecialItems
             // when a valid T/L/Cross pattern exists.
             yield return StartCoroutine(
-                DestroyMatchesRoutine(
-                    currentMatches,
-                    preferredSpawnCell
-                )
+                BoardMatchResolver.ResolveRoutine(currentMatches, specialSpawnTuning)
             );
-
-            // The preferred swap destination is only
-            // used for the first match.
-            // Cascades use their own pattern pivots.
-            preferredSpawnCell = null;
 
             // Apply gravity and refill empty cells.
             yield return StartCoroutine(
@@ -208,7 +202,7 @@ public class BoardOrchestrator : MonoBehaviour
                     // Shuffle cascades can also create SpecialItems.
                     // No preferred cell: use the pattern pivot.
                     yield return StartCoroutine(
-                        DestroyMatchesRoutine(currentMatches)
+                        BoardMatchResolver.ResolveRoutine(currentMatches, specialSpawnTuning)
                     );
 
                     yield return StartCoroutine(
@@ -307,6 +301,28 @@ public class BoardOrchestrator : MonoBehaviour
 
         ClearSelectionForBoardChange();
     }
+
+
+    public void PrepareForLevelReload()
+    {
+        // Stop active Swap, Match, Cascade and
+        // SpecialItem activation coroutines.
+        StopAllCoroutines();
+
+        // Clear the selected cell and restore
+        // its normal visual state.
+        ClearSelectionForBoardChange();
+
+        // Reset the board operation lock.
+        IsAnimating = false;
+
+    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[BoardOrchestrator] Board operations stopped for level reload."
+        );
+    #endif
+    }
+
 
 #endregion
 
@@ -1000,10 +1016,7 @@ public class BoardOrchestrator : MonoBehaviour
         // Resolve matches and possible SpecialItem spawns.
         // Prefer the player's swap destination (cellB).
         yield return StartCoroutine(
-            ProcessBoardRoutine(
-                matches,
-                cellB
-            )
+            ProcessBoardRoutine(matches)
         );
 
         firstSelectedCell = null;
@@ -1013,366 +1026,6 @@ public class BoardOrchestrator : MonoBehaviour
         {
             GameManager.Instance.EvaluateGameEnd();
         }
-    }
-
-
-
-    private List<MatchPatternResult> PrepareMatchResolution(
-        List<Cell> matches)
-    {
-        // Detect special shapes before modifying any board data.
-        List<MatchPatternResult> patterns =
-            MatchPatternAnalyzer.Analyze(matches);
-
-        #if UNITY_EDITOR || DEVELOPMENT_BUILD
-
-        List<SpecialItemSpawnPlan> spawnPlans =
-            SpecialItemSpawnPlanner.CreatePlans(patterns);
-
-        foreach (SpecialItemSpawnPlan plan in spawnPlans)
-        {
-            Debug.Log(
-                $"<color=cyan>[Spawn Planner]</color> " +
-                $"Shape: {plan.Shape} | " +
-                $"SpecialItem: {plan.Type} | " +
-                $"Spawn: ({plan.SpawnCell.X}, {plan.SpawnCell.Y})"
-            );
-        }
-
-        #endif
-
-        if (patterns.Count == 0)
-            return patterns;
-
-        // A swap match may contain only part of a T/L shape.
-        // Complete the matched cell collection without duplicates.
-        HashSet<Cell> uniqueCells = new HashSet<Cell>(matches);
-
-        foreach (MatchPatternResult pattern in patterns)
-        {
-            foreach (Cell cell in pattern.Cells)
-            {
-                if (cell != null && uniqueCells.Add(cell))
-                {
-                    matches.Add(cell);
-                }
-            }
-
-    #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            Debug.Log(
-                $"[MatchPattern] Shape: {pattern.Shape} | " +
-                $"Pivot: ({pattern.Pivot.X}, {pattern.Pivot.Y}) | " +
-                $"Type: {pattern.ItemType} | " +
-                $"Cells: {pattern.Cells.Count}"
-            );
-    #endif
-        }
-
-        return patterns;
-    }
-
-    
-    private IEnumerator DestroyMatchesRoutine(
-        List<Cell> matches,
-        Cell preferredSpawnCell = null)
-    {
-        // ==========================================
-        // 1. ANALYZE MATCH PATTERNS
-        // ==========================================
-
-        // Detect T/L/Cross shapes and expand matches.
-        List<MatchPatternResult> patterns =
-            PrepareMatchResolution(matches);
-
-        // Prepare SpecialItem spawn decisions.
-        // No board objects are modified yet.
-        
-        List<SpecialItemSpawnPlan> spawnPlans =
-            SpecialItemSpawnPlanner.CreatePlans(patterns);
-
-
-        // ==========================================
-        // 2. MATCH LIFT ANIMATION
-        // ==========================================
-
-        foreach (Cell cell in matches)
-        {
-            if (cell == null || !cell.HasItem)
-                continue;
-
-            Item item = cell.CurrentItem;
-
-            LeanTween.cancel(item.gameObject);
-
-            Vector3 upPos = item.transform.position;
-            upPos.y += 0.5f;
-
-            LeanTween.move(
-                item.gameObject,
-                upPos,
-                0.15f
-            ).setEaseOutQuad();
-
-            LeanTween.scale(
-                item.gameObject,
-                Vector3.one * 1.15f,
-                0.15f
-            ).setEaseOutQuad();
-        }
-
-       
-        // Wait until matched items finish their lift animation.
-        yield return new WaitForSeconds(0.15f);
-
-        // Hold the T/L shape briefly before destruction.
-        // Normal 3-item matches are not delayed.
-        if (spawnPlans.Count > 0)
-        {
-            yield return new WaitForSeconds(0.20f);
-        }
-
-        // ==========================================
-        // 3. MATCH DESTRUCTION ANIMATION
-        // ==========================================
-
-        foreach (Cell cell in matches)
-        {
-            if (cell == null || !cell.HasItem)
-                continue;
-
-            Item item = cell.CurrentItem;
-
-            if (VFXManager.Instance != null)
-            {
-                Vector3 effectPosition =
-                    BoardManager.Instance.GridToWorldPosition(
-                        cell.X,
-                        cell.Y
-                    );
-
-                effectPosition.y = 0.5f;
-
-                VFXManager.Instance.Play(
-                    VFXType.NormalMatchBurst,
-                    effectPosition
-                );
-            }
-
-            LeanTween.scale(
-                item.gameObject,
-                Vector3.zero,
-                0.2f
-            ).setEaseInBack();
-        }
-
-        yield return new WaitForSeconds(0.2f);
-
-        // ==========================================
-        // 4. COLLECT ADJACENT GOALS
-        // ==========================================
-
-        HashSet<GoalItem> collectedGoals =
-            new HashSet<GoalItem>();
-
-        Vector2Int[] directions =
-        {
-            Vector2Int.up,
-            Vector2Int.down,
-            Vector2Int.left,
-            Vector2Int.right
-        };
-
-        foreach (Cell cell in matches)
-        {
-            if (cell == null)
-                continue;
-
-            foreach (Vector2Int direction in directions)
-            {
-                Cell neighborCell =
-                    BoardManager.Instance.GetCell(
-                        cell.X + direction.x,
-                        cell.Y + direction.y
-                    );
-
-                if (neighborCell != null &&
-                    neighborCell.HasGoalItem)
-                {
-                    collectedGoals.Add(
-                        neighborCell.CurrentGoalItem
-                    );
-                }
-            }
-        }
-
-        // Remove adjacent goals through the existing system.
-        foreach (GoalItem goal in collectedGoals)
-        {
-            Cell goalCell =
-                BoardManager.Instance.GetCell(
-                    goal.X,
-                    goal.Y
-                );
-
-            if (goalCell != null)
-            {
-                goalCell.ExtractGoalItem();
-            }
-
-            goal.Collect();
-        }
-
-        // ==========================================
-        // 5. RETURN MATCHED ITEMS TO POOL
-        // ==========================================
-
-        foreach (Cell cell in matches)
-        {
-            if (cell == null)
-                continue;
-
-            Item itemToDestroy = cell.ExtractItem();
-
-            if (itemToDestroy == null)
-                continue;
-
-            itemToDestroy.transform.localScale =
-                Vector3.one;
-
-            ItemPool.Instance.ReturnItem(
-                itemToDestroy
-            );
-        }
-
-
-        // ==========================================
-        // 6. SPAWN SPECIAL ITEMS
-        // ==========================================
-
-        if (spawnPlans.Count == 0)
-            yield break;
-
-        SpecialItemPool specialPool =
-            SpecialItemPool.Instance;
-
-        if (specialPool == null)
-        {
-            Debug.LogError(
-                "[SpecialItem Spawn] SpecialItemPool is missing."
-            );
-
-            yield break;
-        }
-
-        // Collect successfully spawned items so they can
-        // play their appearance animations simultaneously.
-        List<SpecialItem> spawnedSpecials =
-            new List<SpecialItem>(spawnPlans.Count);
-
-        foreach (SpecialItemSpawnPlan plan in spawnPlans)
-        {
-            Cell spawnCell = plan.SpawnCell;
-
-            if (spawnCell == null ||
-                !spawnCell.IsPlayable ||
-                !spawnCell.IsEmpty)
-            {
-                Debug.LogWarning(
-                    "[SpecialItem Spawn] Spawn cell is unavailable."
-                );
-
-                continue;
-            }
-
-            SpecialItem special =
-                specialPool.GetItem(plan.Type);
-
-            if (special == null)
-                continue;
-
-            spawnCell.SetSpecialItem(special);
-
-            if (spawnCell.CurrentSpecialItem != special)
-            {
-                specialPool.ReturnItem(special);
-                continue;
-            }
-
-            special.UpdateCoordinates(
-                spawnCell.X,
-                spawnCell.Y
-            );
-
-            Vector3 spawnPosition =
-                BoardManager.Instance.GridToWorldPosition(
-                    spawnCell.X,
-                    spawnCell.Y
-                );
-
-            spawnPosition.y = 0.5f;
-
-            // Place the special at the pattern pivot.
-            special.MoveTo(spawnPosition, 0f);
-
-            // Start almost invisible, ready for the pop.
-            special.transform.localScale =
-                Vector3.one * 0.05f;
-
-            spawnedSpecials.Add(special);
-
-        #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            Debug.Log(
-                $"[SpecialItem Spawn] {plan.Type} " +
-                $"created at ({spawnCell.X}, {spawnCell.Y})"
-            );
-        #endif
-        }
-
-        // ==========================================
-        // 7. SPECIAL ITEM APPEARANCE ANIMATION
-        // ==========================================
-
-        if (spawnedSpecials.Count > 0)
-        {
-            const float anticipation = 0.08f;
-            const float growDuration = 0.22f;
-            const float shrinkDuration = 0.14f;
-            const float finalHold = 0.15f;
-
-            // Everything else on the board remains still.
-            yield return new WaitForSeconds(anticipation);
-
-            // Pop: 5% -> 130%.
-            foreach (SpecialItem special in spawnedSpecials)
-            {
-                LeanTween.cancel(special.gameObject);
-
-                LeanTween.scale(
-                    special.gameObject,
-                    Vector3.one * 1.30f,
-                    growDuration
-                ).setEaseOutBack();
-            }
-
-            yield return new WaitForSeconds(growDuration);
-
-            // Settle: 130% -> 100%.
-            foreach (SpecialItem special in spawnedSpecials)
-            {
-                LeanTween.scale(
-                    special.gameObject,
-                    Vector3.one,
-                    shrinkDuration
-                ).setEaseInOutQuad();
-            }
-
-            yield return new WaitForSeconds(shrinkDuration);
-
-            // Let the player see the completed special item
-            // before gravity starts.
-            yield return new WaitForSeconds(finalHold);
-        }
-
     }
 
 

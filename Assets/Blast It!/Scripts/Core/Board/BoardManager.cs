@@ -37,7 +37,9 @@ public class BoardManager : MonoBehaviour
     /// Start metodu içindeki InitializeBoard() çağrısını sildik. 
     /// Artık LevelLoader LevelData verisiyle burayı dışarıdan tetikleyecek.
     /// </summary>
-    public void InitializeBoard(LevelData levelData)
+    public void InitializeBoard(
+    LevelData levelData,
+    bool reframeCamera = true)
     {
         ClearBoard();
 
@@ -80,10 +82,16 @@ public class BoardManager : MonoBehaviour
         EnsurePlayableInitialBoard();
 
         // 4. AŞAMA: Kamerayı Tahtaya Göre Otomatik Boyutlandır
-        if (CameraManager.Instance != null)
+        
+        if (reframeCamera && CameraManager.Instance != null)
         {
-            CameraManager.Instance.FrameBoard(width, height, cellSize);
+            CameraManager.Instance.FrameBoard(
+                width,
+                height,
+                cellSize
+            );
         }
+
     }
 
     private void SpawnGoalItemsFromData(LevelData levelData)
@@ -256,6 +264,9 @@ public class BoardManager : MonoBehaviour
                         if (grid[x, y].HasItem)
                         {
                             Item itemToReturn = grid[x, y].ExtractItem();
+                            // Cancel any unfinished animation before pooling.
+                            LeanTween.cancel(itemToReturn.gameObject);
+
                             itemToReturn.transform.localScale = Vector3.one; 
                             ItemPool.Instance.ReturnItem(itemToReturn);
                         }
@@ -264,6 +275,9 @@ public class BoardManager : MonoBehaviour
                         if (grid[x, y].HasGoalItem)
                         {
                             GoalItem goalToReturn = grid[x, y].ExtractGoalItem();
+                            // Stop ongoing GoalItem animations.
+                            LeanTween.cancel(goalToReturn.gameObject);
+
                             goalToReturn.transform.localScale = Vector3.one;
                             GoalItemPool.Instance.ReturnItem(goalToReturn);
                         }
@@ -273,6 +287,8 @@ public class BoardManager : MonoBehaviour
                         {
                             SpecialItem specialToReturn =
                                 grid[x, y].ExtractSpecialItem();
+                            // Stop ongoing SpecialItem animations.
+                            LeanTween.cancel(specialToReturn.gameObject);
 
                             specialToReturn.transform.localScale =
                                 Vector3.one;

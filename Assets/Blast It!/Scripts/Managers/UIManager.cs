@@ -132,10 +132,13 @@ public class UIManager : MonoBehaviour, IGameStateListener
         gameManager.ChangeState(GameState.Playing);
     }
 
+    [ContextMenu("Debug/Restart Current Level")]
     public void Btn_Restart()
     {
         LevelManager levelManager = LevelManager.Instance;
         GameManager gameManager = GameManager.Instance;
+        BoardOrchestrator orchestrator =
+            BoardOrchestrator.Instance;
 
         if (levelManager == null || gameManager == null)
         {
@@ -145,12 +148,27 @@ public class UIManager : MonoBehaviour, IGameStateListener
             return;
         }
 
-        // 1. Reload current level and reset moves/goals.
+        // 1. Stop ongoing board operations before
+        // destroying or rebuilding the board.
+        if (orchestrator != null)
+        {
+            orchestrator.PrepareForLevelReload();
+        }
+
+        // 2. Reload the current level.
+        // Resets goals, board objects and moves.
         levelManager.LoadCurrentLevel();
 
-        // 2. Restore playable state and update UI panels.
+        // 3. Restore gameplay state.
         gameManager.ChangeState(GameState.Playing);
+
+    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[UIManager] Current level restarted."
+        );
+    #endif
     }
+
 
 
     public void Btn_Home()

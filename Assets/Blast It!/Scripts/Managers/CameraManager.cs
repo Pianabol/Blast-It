@@ -39,7 +39,7 @@ public class CameraManager : MonoBehaviour
         float boardHeight = height * cellSize;
 
         // Cihaz ekranının en-boy oranı (Örn: 1080x1920 = ~0.56)
-        float screenRatio = (float)Screen.width / (float)Screen.height;
+        float screenRatio = mainCamera.aspect;
         
         // 1. Ekranın genişliğine göre kameranın alması gereken minimum boyut
         // orthographicSize = Yükseklik / 2'dir. Genişlik için aspect ratio'ya bölüyoruz.
@@ -51,6 +51,14 @@ public class CameraManager : MonoBehaviour
         // Tahtanın ve UI'ın asla ekrandan taşmaması için iki değerden BÜYÜK olanı seçiyoruz
         mainCamera.orthographicSize = Mathf.Max(requiredSizeWidth, requiredSizeHeight);
         
-        Debug.Log($"<color=cyan>[CameraManager]</color> Kamera ayarlandı. Yeni Orthographic Size: {mainCamera.orthographicSize}");
+            
+        Debug.Log(
+            $"[CameraManager] " +
+            $"Board: {width}x{height} | " +
+            $"Screen: {Screen.width}x{Screen.height} | " +
+            $"Aspect: {mainCamera.aspect:F3} | " +
+            $"Orthographic Size: {mainCamera.orthographicSize:F2}"
+        );
+
     }
 }
