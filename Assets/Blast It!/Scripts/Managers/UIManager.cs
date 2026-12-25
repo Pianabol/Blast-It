@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using TMPro;
 
@@ -13,11 +14,16 @@ public class UIManager : MonoBehaviour, IGameStateListener
     [SerializeField] private GameObject levelPopupContainer;
     [SerializeField] private TextMeshProUGUI levelPopupText;
 
-    private int popupTweenId = -1; // Race Condition'ı ezmek için Tween kimliği
+    private int popupTweenId = -1;
+
+
+    // =====================================================
+    // UNITY LIFECYCLE
+    // =====================================================
 
     private void OnEnable()
     {
-        // Güvenli kayıt: Eğer GameManager Awake olduysa anında kaydol
+        // Register if GameManager is already initialized.
         if (GameManager.Instance != null)
         {
             GameManager.Instance.RegisterListener(this);
@@ -26,7 +32,7 @@ public class UIManager : MonoBehaviour, IGameStateListener
 
     private void Start()
     {
-        // Garanti kayıt: OnEnable anında GameManager henüz yoksa (Execution Order) burada yakala
+        // Ensure registration regardless of Awake order.
         if (GameManager.Instance != null)
         {
             GameManager.Instance.RegisterListener(this);
@@ -41,13 +47,28 @@ public class UIManager : MonoBehaviour, IGameStateListener
         }
     }
 
+
+    // =====================================================
+    // GAME STATE & UI PANELS
+    // =====================================================
+
     public void OnGameStateChanged(GameState gameState)
     {
-        // Panel geçişleri
-        if (menuPanel != null) menuPanel.SetActive(gameState == GameState.Menu);
-        if (gamePanel != null) gamePanel.SetActive(gameState == GameState.Playing);
-        if (levelCompletePanel != null) levelCompletePanel.SetActive(gameState == GameState.LevelComplete);
-        if (gameOverPanel != null) gameOverPanel.SetActive(gameState == GameState.GameOver);
+        if (menuPanel != null)
+            menuPanel.SetActive(gameState == GameState.Menu);
+
+        if (gamePanel != null)
+            gamePanel.SetActive(gameState == GameState.Playing);
+
+        if (levelCompletePanel != null)
+            levelCompletePanel.SetActive(
+                gameState == GameState.LevelComplete
+            );
+
+        if (gameOverPanel != null)
+            gameOverPanel.SetActive(
+                gameState == GameState.GameOver
+            );
 
         if (gameState == GameState.Playing)
         {
@@ -55,30 +76,49 @@ public class UIManager : MonoBehaviour, IGameStateListener
         }
     }
 
+
+    // =====================================================
+    // LEVEL POPUP
+    // =====================================================
+
     private void ShowLevelPopup()
     {
-        if (levelPopupContainer == null || levelPopupText == null) return;
+        if (levelPopupContainer == null ||
+            levelPopupText == null)
+        {
+            return;
+        }
 
-        levelPopupText.text = "LEVEL STARTED"; 
+        levelPopupText.text = "LEVEL STARTED";
 
-        // ÖNCEKİ ANIMASYONU İPTAL ET (Eğer hala oynuyorsa)
+        // Cancel previous popup animations.
         if (LeanTween.isTweening(popupTweenId))
         {
             LeanTween.cancel(popupTweenId);
         }
+
         LeanTween.cancel(levelPopupContainer);
 
         levelPopupContainer.SetActive(true);
-        levelPopupContainer.transform.localScale = Vector3.zero;
+        levelPopupContainer.transform.localScale =
+            Vector3.zero;
 
-        // Büyüme Animasyonu (Bittiğinde kimliği değişkene ata ki takip edebilelim)
-        popupTweenId = LeanTween.scale(levelPopupContainer, Vector3.one, 0.4f)
+        // Show popup.
+        popupTweenId = LeanTween.scale(
+                levelPopupContainer,
+                Vector3.one,
+                0.4f
+            )
             .setEaseOutBack()
             .setOnComplete(() =>
             {
-                // Bekleme ve Küçülme Animasyonu
-                popupTweenId = LeanTween.scale(levelPopupContainer, Vector3.zero, 0.3f)
-                    .setDelay(1.5f) // 2 saniye yatay maç oyunu için biraz uzun hissettirebilir, 1.5 daha seri
+                // Hide popup after a short delay.
+                popupTweenId = LeanTween.scale(
+                        levelPopupContainer,
+                        Vector3.zero,
+                        0.3f
+                    )
+                    .setDelay(1.5f)
                     .setEaseInBack()
                     .setOnComplete(() =>
                     {
@@ -87,28 +127,86 @@ public class UIManager : MonoBehaviour, IGameStateListener
             }).id;
     }
 
+
+    // =====================================================
+    // SHARED BOARD TRANSITION PREPARATION
+    // =====================================================
+
+    /// <summary>
+    /// Stops active board operations and cleans up
+    /// pending explosion objects before a transition.
+    ///
+    /// Does not clear or rebuild the board.
+    /// </summary>
+
+
+    private void PrepareForBoardTransition()
+    {
+        // 1. Cancel active PowerUps and release input lock.
+        if (PowerUpManager.Instance != null)
+        {
+            PowerUpManager.Instance.CancelForBoardTransition();
+        }
+
+        // 2. Stop board operations and clean pending objects.
+        if (BoardOrchestrator.Instance != null)
+        {
+            BoardOrchestrator.Instance.PrepareForLevelReload();
+        }
+
+        // 3. Hide interrupted Bomb animation.
+        if (BombScreenFX.Instance != null)
+        {
+            BombScreenFX.Instance.ResetVisual();
+        }
+
+        // 4. Hide interrupted Hammer animation.
+        if (HammerScreenFX.Instance != null)
+        {
+            HammerScreenFX.Instance.ResetVisual();
+        }
+    }
+
+
+
+
+    // =====================================================
+    // PLAY
+    // =====================================================
+
     public void Btn_Play()
     {
-        // 1. Önce sahneyi ve verileri hazırla (Tahtayı diz, hedefleri ve hamleleri yükle)
-        if (LevelManager.Instance != null) 
+        // 1. Load current level, board, goals and moves.
+        if (LevelManager.Instance != null)
         {
             LevelManager.Instance.LoadCurrentLevel();
         }
 
-        // 2. Her şey hazır olduğunda State'i Playing'e çek!
-        if (GameManager.Instance != null) 
+        // 2. Enter gameplay state.
+        if (GameManager.Instance != null)
         {
-            GameManager.Instance.ChangeState(GameState.Playing);
+            GameManager.Instance.ChangeState(
+                GameState.Playing
+            );
         }
     }
 
-    
+
+    // =====================================================
+    // NEXT LEVEL
+    // =====================================================
+
+    [ContextMenu("Debug/Next Level")]
     public void Btn_NextLevel()
     {
-        LevelManager levelManager = LevelManager.Instance;
-        GameManager gameManager = GameManager.Instance;
+        LevelManager levelManager =
+            LevelManager.Instance;
 
-        if (levelManager == null || gameManager == null)
+        GameManager gameManager =
+            GameManager.Instance;
+
+        if (levelManager == null ||
+            gameManager == null)
         {
             Debug.LogError(
                 "[UIManager] Required managers are missing."
@@ -116,7 +214,7 @@ public class UIManager : MonoBehaviour, IGameStateListener
             return;
         }
 
-        // Prevent invalid transitions after the final level.
+        // Do not transition beyond the final level.
         if (!levelManager.HasNextLevel)
         {
             Debug.Log(
@@ -125,22 +223,41 @@ public class UIManager : MonoBehaviour, IGameStateListener
             return;
         }
 
-        // 1. Load the new level.
+        // 1. Stop active board operations.
+        PrepareForBoardTransition();
+
+        // 2. Load the next level.
+        // InitializeBoard clears the previous board.
         levelManager.LoadNextLevel();
 
-        // 2. Activate gameplay and update UI panels.
-        gameManager.ChangeState(GameState.Playing);
+        // 3. Restore gameplay state.
+        gameManager.ChangeState(
+            GameState.Playing
+        );
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[UIManager] Next level loaded safely."
+        );
+#endif
     }
+
+
+    // =====================================================
+    // RESTART
+    // =====================================================
 
     [ContextMenu("Debug/Restart Current Level")]
     public void Btn_Restart()
     {
-        LevelManager levelManager = LevelManager.Instance;
-        GameManager gameManager = GameManager.Instance;
-        BoardOrchestrator orchestrator =
-            BoardOrchestrator.Instance;
+        LevelManager levelManager =
+            LevelManager.Instance;
 
-        if (levelManager == null || gameManager == null)
+        GameManager gameManager =
+            GameManager.Instance;
+
+        if (levelManager == null ||
+            gameManager == null)
         {
             Debug.LogError(
                 "[UIManager] Required managers are missing."
@@ -148,33 +265,54 @@ public class UIManager : MonoBehaviour, IGameStateListener
             return;
         }
 
-        // 1. Stop ongoing board operations before
-        // destroying or rebuilding the board.
-        if (orchestrator != null)
-        {
-            orchestrator.PrepareForLevelReload();
-        }
+        // 1. Stop active board operations.
+        PrepareForBoardTransition();
 
         // 2. Reload the current level.
-        // Resets goals, board objects and moves.
+        // Reset board, goals and moves.
         levelManager.LoadCurrentLevel();
 
         // 3. Restore gameplay state.
-        gameManager.ChangeState(GameState.Playing);
+        gameManager.ChangeState(
+            GameState.Playing
+        );
 
-    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         Debug.Log(
             "[UIManager] Current level restarted."
         );
-    #endif
+#endif
     }
 
 
+    // =====================================================
+    // HOME
+    // =====================================================
 
+    [ContextMenu("Debug/Return Home")]
     public void Btn_Home()
     {
-        if (GameManager.Instance != null) GameManager.Instance.ChangeState(GameState.Menu);
-        
-        if (BoardManager.Instance != null) BoardManager.Instance.ClearBoard(); 
+        // 1. Stop active board operations.
+        PrepareForBoardTransition();
+
+        // 2. Clear current board.
+        if (BoardManager.Instance != null)
+        {
+            BoardManager.Instance.ClearBoard();
+        }
+
+        // 3. Return to main menu.
+        if (GameManager.Instance != null)
+        {
+            GameManager.Instance.ChangeState(
+                GameState.Menu
+            );
+        }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[UIManager] Returned to main menu safely."
+        );
+#endif
     }
 }

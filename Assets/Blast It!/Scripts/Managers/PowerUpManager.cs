@@ -166,6 +166,86 @@ public class PowerUpManager : MonoBehaviour
         IsUsingPowerUp = false;
     }
 
+
+    public void CancelForBoardTransition()
+    {
+        bool wasUsingPowerUp = IsUsingPowerUp;
+
+        // Stop independent PowerUp coroutines.
+        if (bombPowerUp != null)
+        {
+            bombPowerUp.StopAllCoroutines();
+        }
+
+        if (hammerPowerUp != null)
+        {
+            hammerPowerUp.StopAllCoroutines();
+        }
+
+        if (shufflePowerUp != null)
+        {
+            shufflePowerUp.StopAllCoroutines();
+        }
+
+        // Release execution lock without consuming a charge.
+        FinishUse(false);
+
+        // Clear any pending PowerUp selection.
+        CancelSelection();
+
+    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[PowerUpManager] Board transition cleanup. " +
+            $"WasUsing={wasUsingPowerUp}, " +
+            $"IsUsingNow={IsUsingPowerUp}"
+        );
+    #endif
+    }
+
+    public void ResetAmountsForLevelStart()
+    {
+        // Reset any unfinished execution state.
+        FinishUse(false);
+        CancelSelection();
+
+        // Restore Inspector-configured starting amounts.
+        amounts[PowerUpType.Shuffle] =
+            Mathf.Max(0, shuffleAmount);
+
+        amounts[PowerUpType.Hammer] =
+            Mathf.Max(0, hammerAmount);
+
+        amounts[PowerUpType.Bomb] =
+            Mathf.Max(0, bombAmount);
+
+        // Notify UI so counters and buttons are refreshed.
+        OnAmountChanged?.Invoke(
+            PowerUpType.Shuffle,
+            amounts[PowerUpType.Shuffle]
+        );
+
+        OnAmountChanged?.Invoke(
+            PowerUpType.Hammer,
+            amounts[PowerUpType.Hammer]
+        );
+
+        OnAmountChanged?.Invoke(
+            PowerUpType.Bomb,
+            amounts[PowerUpType.Bomb]
+        );
+
+    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[PowerUpManager] Level starting amounts restored. " +
+            $"Shuffle={amounts[PowerUpType.Shuffle]}, " +
+            $"Hammer={amounts[PowerUpType.Hammer]}, " +
+            $"Bomb={amounts[PowerUpType.Bomb]}"
+        );
+    #endif
+    }
+
+
+
     private void OnDestroy()
     {
         if (Instance == this)

@@ -232,6 +232,26 @@ public class HammerScreenFX : MonoBehaviour
         onUpdate?.Invoke(1f);
     }
 
+    public void ResetVisual()
+    {
+        if (hammerRoot == null)
+            return;
+
+        // Hide interrupted screen animation.
+        hammerRoot.gameObject.SetActive(false);
+
+        // Restore default visual state.
+        hammerRoot.localScale = Vector3.one;
+        hammerRoot.localRotation = Quaternion.identity;
+
+        if (hammer2D != null)
+        {
+            hammer2D.localScale = Vector3.one;
+            hammer2D.localRotation = Quaternion.identity;
+        }
+    }
+
+
     private void OnDisable()
     {
         if (hammerRoot != null)
