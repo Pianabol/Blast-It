@@ -17,6 +17,11 @@ public class BoardOrchestrator : MonoBehaviour
         new SpecialSpawnTuning();
 
     // GameManager'ın durumu okuyabilmesi için public property yaptık
+
+    [Header("T-Blast Sweep")]
+    [SerializeField, Min(0.01f)]
+    private float tBlastStepInterval = 0.05f;
+
     public bool IsAnimating { get; private set; }
 
     private void Awake()
@@ -484,6 +489,7 @@ public class BoardOrchestrator : MonoBehaviour
     /// Does not handle board locking, gravity or cascades.
     /// </summary>
 
+    
     private IEnumerator ExecuteSpecialItemRoutine(Cell origin)
     {
         GameManager gameManager = GameManager.Instance;
@@ -493,6 +499,7 @@ public class BoardOrchestrator : MonoBehaviour
         if (IsAnimating ||
             origin == null ||
             !origin.HasSpecialItem ||
+            BoardManager.Instance == null ||
             gameManager == null ||
             !gameManager.CanPlay() ||
             gameManager.CurrentMoves <= 0 ||
@@ -502,44 +509,61 @@ public class BoardOrchestrator : MonoBehaviour
             yield break;
         }
 
-        // Lock the board during special item activation.
+        SpecialItemType specialType =
+            origin.CurrentSpecialItem.Type;
+
+        // Lock the board during the whole activation.
         IsAnimating = true;
         ClearSelectionForBoardChange();
 
-        // Collect affected cells, including chain reactions.
-        HashSet<Cell> affectedCells =
-            BoardExplosionResolver.CollectSpecialChainTargets(
-                origin,
-                specialManager
-            );
-
-        if (affectedCells.Count == 0)
+        if (specialType == SpecialItemType.TBlast)
         {
-            IsAnimating = false;
-            yield break;
+            // T-Blast uses a timed, four-direction sweep.
+            gameManager.DecreaseMove();
+
+            yield return StartCoroutine(
+                TBlastSweepResolver.ExecuteRoutine(
+                    origin,
+                    this,
+                    tBlastStepInterval
+                )
+            );
+        }
+        else
+        {
+            // Keep the existing L-Blast activation behavior.
+            HashSet<Cell> affectedCells =
+                BoardExplosionResolver.CollectSpecialChainTargets(
+                    origin,
+                    specialManager
+                );
+
+            if (affectedCells.Count == 0)
+            {
+                IsAnimating = false;
+                yield break;
+            }
+
+            gameManager.DecreaseMove();
+
+            yield return StartCoroutine(
+                BoardExplosionResolver.RemoveAffectedCellsRoutine(
+                    affectedCells
+                )
+            );
         }
 
-        // Spend exactly one move for the activation.
-        gameManager.DecreaseMove();
-
-        // Remove affected items and play destruction animations.
-        yield return StartCoroutine(
-            BoardExplosionResolver.RemoveAffectedCellsRoutine(
-                affectedCells
-            )
-        );
-
-        // Apply gravity and resolve cascades/deadlocks.
+        // Do not start gravity until every sweep/removal
+        // operation is finished.
         yield return StartCoroutine(
             ResolveBoardAfterRemovalRoutine()
         );
 
-        // Unlock the board after all operations finish.
         IsAnimating = false;
 
-        // Evaluate win/lose conditions.
         gameManager.EvaluateGameEnd();
     }
+
 
 
 
@@ -904,6 +928,98 @@ public class BoardOrchestrator : MonoBehaviour
             "[Special Debug] No suitable cell found."
         );
     }
+
+
+    [ContextMenu("Debug/Preview TBlast Sweep")]
+    private void DebugPreviewTBlastSweep()
+    {
+        if (!Application.isPlaying)
+            return;
+
+        BoardManager board = BoardManager.Instance;
+
+        if (board == null)
+            return;
+
+        Cell origin = null;
+
+        // Find an existing T-Blast.
+        for (int y = 0; y < board.Height; y++)
+        {
+            for (int x = 0; x < board.Width; x++)
+            {
+                Cell cell = board.GetCell(x, y);
+
+                if (cell != null &&
+                    cell.HasSpecialItem &&
+                    cell.CurrentSpecialItem.Type ==
+                        SpecialItemType.TBlast)
+                {
+                    origin = cell;
+                    break;
+                }
+            }
+
+            if (origin != null)
+                break;
+        }
+
+        if (origin == null)
+        {
+            Debug.LogWarning(
+                "[TBlast Preview] No T-Blast found."
+            );
+            return;
+        }
+
+        List<Cell> stepBuffer = new List<Cell>(4);
+
+        int maxStep = TBlastSweepPlanner.GetMaxStep(
+            board,
+            origin.X,
+            origin.Y
+        );
+
+        Debug.Log(
+            $"[TBlast Preview] Origin: " +
+            $"({origin.X}, {origin.Y}), " +
+            $"MaxStep: {maxStep}"
+        );
+
+        for (int step = 0; step <= maxStep; step++)
+        {
+            TBlastSweepPlanner.CollectStep(
+                board,
+                origin.X,
+                origin.Y,
+                step,
+                stepBuffer
+            );
+
+            foreach (Cell cell in stepBuffer)
+            {
+                Debug.Log(
+                    $"[TBlast Preview] Step {step}: " +
+                    $"Visited ({cell.X}, {cell.Y})"
+                );
+
+                // Visualize affected cells in Scene view.
+                Vector3 position =
+                    board.GridToWorldPosition(
+                        cell.X,
+                        cell.Y
+                    );
+
+                Debug.DrawRay(
+                    position,
+                    Vector3.up * 1.5f,
+                    Color.magenta,
+                    3f
+                );
+            }
+        }
+    }
+
 
     #endif
 }

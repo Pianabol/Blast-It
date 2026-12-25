@@ -165,6 +165,13 @@ public class UIManager : MonoBehaviour, IGameStateListener
         {
             HammerScreenFX.Instance.ResetVisual();
         }
+        
+        // Clear particles from the previous board.
+        if (TBlastSweepFX.Instance != null)
+        {
+            TBlastSweepFX.Instance.ClearForBoardTransition();
+        }
+
     }
 
 

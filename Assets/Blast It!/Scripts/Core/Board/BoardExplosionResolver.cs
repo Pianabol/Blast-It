@@ -282,7 +282,8 @@ public static class BoardExplosionResolver
     /// so interrupted operations can be cleaned up.
     /// </summary>
     public static IEnumerator RemoveAffectedCellsRoutine(
-        HashSet<Cell> affectedCells)
+    HashSet<Cell> affectedCells,
+    bool playNormalMatchVFX = true)
     {
         List<Item> normalItems = new List<Item>();
         List<GoalItem> goalItems = new List<GoalItem>();
@@ -302,7 +303,8 @@ public static class BoardExplosionResolver
 
             effectPosition.y = 0.5f;
 
-            if (VFXManager.Instance != null)
+            if (playNormalMatchVFX &&
+                VFXManager.Instance != null)
             {
                 VFXManager.Instance.Play(
                     VFXType.NormalMatchBurst,
