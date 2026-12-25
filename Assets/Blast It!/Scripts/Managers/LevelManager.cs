@@ -22,38 +22,55 @@ public class LevelManager : MonoBehaviour
         }
     }
 
+
     public void LoadCurrentLevel()
     {
         if (allLevels == null ||
             allLevels.Length == 0 ||
             currentLevelIndex >= allLevels.Length)
         {
-            Debug.LogError("[LevelManager] Invalid level!");
+            Debug.LogError(
+                "[LevelManager] Invalid level!"
+            );
             return;
         }
 
         LevelData level = allLevels[currentLevelIndex];
 
-        // 1. Prepare goal data before spawning objects.
+        // 1. Restore PowerUp amounts for this level.
+        if (PowerUpManager.Instance != null)
+        {
+            PowerUpManager.Instance.ResetAmountsForLevelStart();
+        }
+
+        // 2. Reset goal data.
         if (GoalManager.Instance != null)
         {
             GoalManager.Instance.SetGoals(level.levelGoals);
         }
 
-        // 2. Create the board and spawn its objects.
+        // 3. Rebuild board and spawn objects.
         if (BoardManager.Instance != null)
         {
             BoardManager.Instance.InitializeBoard(level);
         }
 
-        // 3. Initialize gameplay move count.
+        // 4. Restore starting moves.
         if (GameManager.Instance != null)
         {
             GameManager.Instance.SetMoves(level.totalMoves);
         }
+
+    #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Debug.Log(
+            "[LevelManager] Level initialized with " +
+            "fresh PowerUps, goals, board and moves."
+        );
+    #endif
     }
 
-        
+
+
     public bool HasNextLevel
     {
         get

@@ -222,6 +222,26 @@ public class BombScreenFX : MonoBehaviour
         onUpdate?.Invoke(1f);
     }
 
+    public void ResetVisual()
+    {
+        if (bombRoot == null)
+            return;
+
+        // Hide interrupted screen animation.
+        bombRoot.gameObject.SetActive(false);
+
+        // Restore default visual state.
+        bombRoot.localScale = Vector3.one;
+        bombRoot.localRotation = Quaternion.identity;
+
+        if (bomb2D != null)
+        {
+            bomb2D.localScale = Vector3.one;
+            bomb2D.localRotation = Quaternion.identity;
+        }
+    }
+
+
     private void OnDisable()
     {
         if (bombRoot != null)
